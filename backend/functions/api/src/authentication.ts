@@ -10,7 +10,6 @@ export type UserInfo = Record<string, string>;
 export type AuthData = {
   userSub?: string;
   groups?: string[];
-  userInfo?: UserInfo;
 };
 
 declare global {
@@ -23,17 +22,21 @@ declare global {
 
 const cognitoClient = new CognitoIdentityProviderClient();
 
-export const getAuthData = async (req: Request): Promise<AuthData> => {
-  if (!req.caller) {
-    return {};
+export const getAuthData = (req: Request): AuthData =>
+  req.caller ? { userSub: req.caller.sub, groups: req.caller.groups } : {};
+
+const callerInfo = new WeakMap<Request, Promise<UserInfo | undefined>>();
+
+// The caller's Cognito attributes, fetched at most once per request and only by routes that need them.
+export const getCallerInfo = (req: Request): Promise<UserInfo | undefined> => {
+  let info = callerInfo.get(req);
+  if (!info) {
+    info = req.caller
+      ? getUserInfo(req.caller.sub)
+      : Promise.resolve(undefined);
+    callerInfo.set(req, info);
   }
-  const { sub: userSub, groups } = req.caller;
-  const userInfo = await getUserInfo(userSub);
-  return {
-    userSub,
-    groups,
-    userInfo,
-  };
+  return info;
 };
 
 const USER_ATTRIBUTES = ["sub", "name", "email", "custom:color"];
@@ -53,33 +56,28 @@ export const getUserInfo = async (userSub: string) => {
   }, {});
 };
 
-export const getJobUsers = async (jobs: Record<string, AttributeValue>[]) => {
-  const userIds: string[] = [];
-  jobs.forEach((item) => {
-    const userId = item.assigned_to?.S;
-    if (userId && !userIds.includes(userId)) {
-      userIds.push(userId);
-    }
-  });
+const DELETED_USER = { name: "Deleted user", email: "", color: "#a8a8a8ff" };
 
-  const users: UserInfo[] = [];
-  for (const item of userIds) {
-    try {
-      const user = await getUserInfo(item);
-      users.push(user);
-    } catch (error) {
-      if (error instanceof Error && error.name === "UserNotFoundException") {
-        users.push({
-          sub: item,
-          name: "Deleted user",
-          email: "",
-          color: "#a8a8a8ff",
-        });
-      } else {
-        throw error;
-      }
+const getUserInfoOrPlaceholder = async (sub: string): Promise<UserInfo> => {
+  try {
+    return await getUserInfo(sub);
+  } catch (error) {
+    if (error instanceof Error && error.name === "UserNotFoundException") {
+      return { sub, ...DELETED_USER };
     }
+    throw error;
   }
+};
+
+export const getJobUsers = async (jobs: Record<string, AttributeValue>[]) => {
+  const userIds = [
+    ...new Set(
+      jobs
+        .map((job) => job.assigned_to?.S)
+        .filter((sub): sub is string => !!sub)
+    ),
+  ];
+  const users = await Promise.all(userIds.map(getUserInfoOrPlaceholder));
 
   const usersAssignation: Record<string, UserInfo> = {};
   for (const job of jobs) {

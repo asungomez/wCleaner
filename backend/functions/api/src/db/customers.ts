@@ -1,5 +1,4 @@
 import {
-  BatchGetItemCommand,
   GetItemCommand,
   PutItemCommand,
   QueryCommand,
@@ -21,6 +20,7 @@ import {
   getCleaningAddresses,
   softDeleteAddress,
 } from "./addresses";
+import { batchGet, customerProfileKey } from "./batch";
 import { dynamoClient, PAGE_SIZE, tableName, type Paginated } from "./client";
 import {
   addressIdFromSk,
@@ -427,29 +427,8 @@ export const getCustomerById = async (
   return customer.Item;
 };
 
-export const getCustomersByIds = async (ids: string[]): Promise<Item[]> => {
-  const uniqueIds = [...new Set(ids)];
-
-  if (!uniqueIds.length) {
-    return [];
-  }
-
-  const table = tableName();
-  const result = await dynamoClient.send(
-    new BatchGetItemCommand({
-      RequestItems: {
-        [table]: {
-          Keys: uniqueIds.map((id) => ({
-            PK: { S: customerPk(id) },
-            SK: { S: PROFILE_SK },
-          })),
-        },
-      },
-    })
-  );
-
-  return result.Responses?.[table] || [];
-};
+export const getCustomersByIds = async (ids: string[]): Promise<Item[]> =>
+  batchGet(ids.map(customerProfileKey));
 
 export const queryCustomersByEmail = async (email: string): Promise<Item[]> => {
   const result = await dynamoClient.send(
@@ -470,9 +449,7 @@ export const deleteCustomer = async (id: string): Promise<void> => {
   const addressIds = (await getCleaningAddresses(id)).map((address) =>
     addressIdFromSk(address.SK.S!)
   );
-  for (const addressId of addressIds) {
-    await assertNoPendingJobs(addressId);
-  }
+  await assertNoPendingJobs(id, addressIds);
 
   await dynamoClient.send(
     new UpdateItemCommand({
@@ -504,7 +481,7 @@ export const deleteCustomer = async (id: string): Promise<void> => {
     })
   );
 
-  for (const addressId of addressIds) {
-    await softDeleteAddress(id, addressId);
-  }
+  await Promise.all(
+    addressIds.map((addressId) => softDeleteAddress(id, addressId))
+  );
 };

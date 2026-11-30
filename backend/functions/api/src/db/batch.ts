@@ -1,6 +1,11 @@
 import { BatchGetItemCommand } from "@aws-sdk/client-dynamodb";
 import { mapCleaningAddress, mapCustomer } from "../mappers";
-import type { CleaningAddress, Customer, CustomerAndAddressId } from "../types";
+import type {
+  CleaningAddress,
+  Customer,
+  CustomerAndAddressId,
+  Item,
+} from "../types";
 import { dynamoClient, tableName } from "./client";
 import { addressSk, customerPk, PROFILE_SK } from "./keys";
 
@@ -9,70 +14,74 @@ export const chunk = <T>(arr: T[], size: number): T[][] =>
     arr.slice(i * size, i * size + size)
   );
 
+const BATCH_GET_LIMIT = 100;
+
+// Tests set delayMs to 0; the delay doubles after each attempt.
+export const batchGetRetry = { attempts: 5, delayMs: 50 };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const keyId = (key: Item) => `${key.PK?.S}|${key.SK?.S}`;
+
+const batchGetChunk = async (table: string, keys: Item[]) => {
+  const items: Item[] = [];
+  let pending = keys;
+
+  for (let attempt = 0; pending.length; attempt++) {
+    if (attempt === batchGetRetry.attempts) {
+      throw new Error(`BatchGetItem left ${pending.length} keys unprocessed`);
+    }
+    if (attempt > 0) await sleep(batchGetRetry.delayMs * 2 ** (attempt - 1));
+    const result = await dynamoClient.send(
+      new BatchGetItemCommand({ RequestItems: { [table]: { Keys: pending } } })
+    );
+    items.push(...(result.Responses?.[table] ?? []));
+    pending = result.UnprocessedKeys?.[table]?.Keys ?? [];
+  }
+
+  return items;
+};
+
+// Reads items by PK+SK in chunks of 100, retrying unprocessed keys; order is not preserved.
+export const batchGet = async (keys: Item[]): Promise<Item[]> => {
+  const unique = [...new Map(keys.map((key) => [keyId(key), key])).values()];
+  const table = tableName();
+  const chunks = await Promise.all(
+    chunk(unique, BATCH_GET_LIMIT).map((keysChunk) =>
+      batchGetChunk(table, keysChunk)
+    )
+  );
+  return chunks.flat();
+};
+
+export const customerProfileKey = (customerId: string): Item => ({
+  PK: { S: customerPk(customerId) },
+  SK: { S: PROFILE_SK },
+});
+
 export const batchGetCustomersByIds = async (
   customerIds: string[]
 ): Promise<Record<string, Customer>> => {
-  const customerBatches = chunk(customerIds, 100);
-  const customers: Record<string, Customer> = {};
-
-  for (const customerIdsBatch of customerBatches) {
-    const table = tableName();
-    const result = await dynamoClient.send(
-      new BatchGetItemCommand({
-        RequestItems: {
-          [table]: {
-            Keys: customerIdsBatch.map((customerId) => ({
-              PK: { S: customerPk(customerId) },
-              SK: { S: PROFILE_SK },
-            })),
-          },
-        },
-      })
-    );
-
-    const customersBatch = (result.Responses?.[table] ?? []).map((item) =>
-      mapCustomer(item)
-    );
-
-    for (const customer of customersBatch) {
-      customers[customer.id] = customer;
-    }
-  }
-
-  return customers;
+  const items = await batchGet(customerIds.map(customerProfileKey));
+  return Object.fromEntries(
+    items.map(mapCustomer).map((customer) => [customer.id, customer])
+  );
 };
 
 export const batchGetAddresses = async (
   customerAndAddressId: CustomerAndAddressId[]
 ): Promise<Record<string, CleaningAddress>> => {
-  const addressBatches = chunk(customerAndAddressId, 100);
-  const addresses: Record<string, CleaningAddress> = {};
-
-  for (const addressIdsBatch of addressBatches) {
-    const table = tableName();
-    const result = await dynamoClient.send(
-      new BatchGetItemCommand({
-        RequestItems: {
-          [table]: {
-            Keys: addressIdsBatch.map(({ customerId, addressId }) => ({
-              PK: { S: customerPk(customerId) },
-              SK: { S: addressSk(addressId) },
-            })),
-          },
-        },
-      })
-    );
-
-    const addressesBatch = (result.Responses?.[table] ?? []).map((item) =>
-      mapCleaningAddress(item)
-    );
-
-    for (const address of addressesBatch) {
-      addresses[`${address.customerId}_${address.id}`] = address;
-    }
-  }
-
-  return addresses;
+  const items = await batchGet(
+    customerAndAddressId.map(({ customerId, addressId }) => ({
+      PK: { S: customerPk(customerId) },
+      SK: { S: addressSk(addressId) },
+    }))
+  );
+  return Object.fromEntries(
+    items
+      .map(mapCleaningAddress)
+      .map((address) => [`${address.customerId}_${address.id}`, address])
+  );
 };
 
 export type CustomerAndAddressRef = { customerId?: string; addressId?: string };

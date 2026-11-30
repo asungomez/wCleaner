@@ -182,23 +182,26 @@ export const deleteJobType = async (jobTypeId: string): Promise<void> => {
     })
   );
 
-  const result = await dynamoClient.send(
-    new QueryCommand({
-      TableName: tableName(),
-      ExpressionAttributeNames: {
-        "#JTI": "job_type_id",
-      },
-      ExpressionAttributeValues: {
-        ":job_type_id": { S: jobTypeId },
-      },
-      KeyConditionExpression: "#JTI = :job_type_id",
-      IndexName: "job_type_id",
-    })
+  const jobItems = await readAll((page) =>
+    dynamoClient.send(
+      new QueryCommand({
+        TableName: tableName(),
+        ExpressionAttributeNames: {
+          "#JTI": "job_type_id",
+        },
+        ExpressionAttributeValues: {
+          ":job_type_id": { S: jobTypeId },
+        },
+        KeyConditionExpression: "#JTI = :job_type_id",
+        IndexName: "job_type_id",
+        ...page,
+      })
+    )
   );
 
-  if (Array.isArray(result?.Items)) {
-    for (const jobItem of result.Items) {
-      await dynamoClient.send(
+  await Promise.all(
+    jobItems.map((jobItem) =>
+      dynamoClient.send(
         new UpdateItemCommand({
           ExpressionAttributeNames: {
             "#JTI": "job_type_id",
@@ -210,7 +213,7 @@ export const deleteJobType = async (jobTypeId: string): Promise<void> => {
           TableName: tableName(),
           UpdateExpression: "REMOVE #JTI",
         })
-      );
-    }
-  }
+      )
+    )
+  );
 };

@@ -4,6 +4,7 @@ import {
   QueryCommand,
   ScanCommand,
   UpdateItemCommand,
+  type QueryCommandInput,
 } from "@aws-sdk/client-dynamodb";
 import request from "supertest";
 import {
@@ -267,8 +268,13 @@ describe("GET /customers", () => {
 
 describe("GET /customers/:slug", () => {
   it("returns the customer with its cleaning addresses", async () => {
-    dynamo.on(QueryCommand).resolves({ Items: [customerItem()] });
-    dynamo.on(ScanCommand).resolves({ Items: [addressItem()] });
+    dynamo
+      .on(QueryCommand)
+      .callsFake((input) =>
+        input.IndexName === "customer_slug"
+          ? { Items: [customerItem()] }
+          : { Items: [addressItem()] }
+      );
     const res = await request(app).get("/customers/jane");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
@@ -464,6 +470,9 @@ describe("POST /customers", () => {
 
 describe("PUT /customers/:id", () => {
   const isNameLookup = (filter = "") => filter.includes("#N = :n");
+  const isAddresses = (input: QueryCommandInput) =>
+    !input.IndexName &&
+    input.ExpressionAttributeValues?.[":sk"]?.S.startsWith("address");
 
   it("updates the profile, adds new addresses and edits existing ones", async () => {
     seed(
@@ -474,9 +483,10 @@ describe("PUT /customers/:id", () => {
       )
     );
     const DUE = Date.UTC(2026, 1, 15, 9, 0);
-    dynamo.on(QueryCommand).resolves({ Items: [jobItem()] });
-    dynamo.on(ScanCommand).callsFake((input) =>
-      isNameLookup(input.FilterExpression)
+    dynamo.on(QueryCommand).callsFake((input) =>
+      !isAddresses(input)
+        ? { Items: [jobItem()] }
+        : isNameLookup(input.FilterExpression)
         ? { Items: [] }
         : {
             Items: [
@@ -589,25 +599,36 @@ describe("PUT /customers/:id", () => {
       name: { S: "New" },
       outcode: { S: "N1" },
     });
-    expect(dynamo.commandCalls(QueryCommand)[0].args[0].input).toEqual({
-      TableName: TABLE,
-      IndexName: "job_start_time",
-      ScanIndexForward: false,
-      ExpressionAttributeNames: {
-        "#JSTPK": "job_start_time_pk",
-        "#PK": "PK",
-        "#AI": "address_id",
-        "#ST": "status",
+    const lastCleaning = dynamo
+      .commandCalls(QueryCommand)
+      .map((c) => c.args[0].input)
+      .filter((input) => !isAddresses(input));
+    expect(lastCleaning).toEqual([
+      {
+        TableName: TABLE,
+        ExpressionAttributeNames: {
+          "#PK": "PK",
+          "#SK": "SK",
+          "#JSTPK": "job_start_time_pk",
+          "#START": "start",
+          "#AI": "address_id",
+          "#ST": "status",
+        },
+        ExpressionAttributeValues: {
+          ":pk": { S: "customer_c1" },
+          ":sk": { S: "job_" },
+          ":aggregator": { N: "1" },
+          ":number": { S: "N" },
+          ":address_id": { S: "a1" },
+          ":status": { S: "cancelled" },
+        },
+        KeyConditionExpression: "#PK = :pk AND begins_with(#SK, :sk)",
+        FilterExpression:
+          "#JSTPK = :aggregator AND attribute_type(#START, :number) AND #AI = :address_id AND #ST <> :status",
+        ProjectionExpression: "#START",
       },
-      ExpressionAttributeValues: {
-        ":aggregator": { N: "1" },
-        ":pk": { S: "customer_c1" },
-        ":address_id": { S: "a1" },
-        ":status": { S: "cancelled" },
-      },
-      FilterExpression: "#PK = :pk AND #AI = :address_id AND #ST <> :status",
-      KeyConditionExpression: "#JSTPK = :aggregator",
-    });
+    ]);
+    expect(dynamo.commandCalls(ScanCommand)).toHaveLength(0);
   });
 
   it("404s for an unknown customer", async () => {
@@ -620,7 +641,7 @@ describe("PUT /customers/:id", () => {
 
   it("409s when a new address name already exists", async () => {
     seed(customerItem());
-    dynamo.on(ScanCommand).resolves({ Items: [addressItem()] });
+    dynamo.on(QueryCommand).resolves({ Items: [addressItem()] });
     const res = await request(app)
       .put("/customers/c1")
       .send({
@@ -642,13 +663,14 @@ describe("PUT /customers/:id", () => {
 });
 
 describe("DELETE /customers/:id", () => {
-  const isFutureJobs = (filter = "") => filter.includes("#AID = :address_id");
+  const isFutureJobs = (input: QueryCommandInput) =>
+    input.ExpressionAttributeValues?.[":sk"]?.S === "job_";
 
   it("soft-deletes the profile and its addresses", async () => {
     dynamo
-      .on(ScanCommand)
+      .on(QueryCommand)
       .callsFake((input) =>
-        isFutureJobs(input.FilterExpression)
+        isFutureJobs(input)
           ? { Items: [] }
           : { Items: [addressItem(), addressItem({ id: "a2", name: "Work" })] }
       );
@@ -691,21 +713,25 @@ describe("DELETE /customers/:id", () => {
     ]);
     expect(updates[1].UpdateExpression).toBe("SET #S = :status REMOVE #A");
 
-    const futureJobsScan = dynamo
-      .commandCalls(ScanCommand)
-      .find((c) => isFutureJobs(c.args[0].input.FilterExpression))!;
-    expect(futureJobsScan.args[0].input.ExpressionAttributeValues).toEqual({
+    const futureJobsQueries = dynamo
+      .commandCalls(QueryCommand)
+      .filter((c) => isFutureJobs(c.args[0].input));
+    expect(futureJobsQueries).toHaveLength(1);
+    expect(
+      futureJobsQueries[0].args[0].input.ExpressionAttributeValues
+    ).toEqual({
+      ":pk": { S: "customer_c1" },
       ":sk": { S: "job_" },
-      ":address_id": { S: "a1" },
       ":current_timestamp": { N: String(NOW) },
     });
+    expect(dynamo.commandCalls(ScanCommand)).toHaveLength(0);
   });
 
   it("400s when an address has future jobs", async () => {
     dynamo
-      .on(ScanCommand)
+      .on(QueryCommand)
       .callsFake((input) =>
-        isFutureJobs(input.FilterExpression)
+        isFutureJobs(input)
           ? { Items: [jobItem()] }
           : { Items: [addressItem(), addressItem({ id: "a2", name: "Work" })] }
       );
@@ -717,11 +743,9 @@ describe("DELETE /customers/:id", () => {
 
   it("deletes a customer with a single address, address included", async () => {
     dynamo
-      .on(ScanCommand)
+      .on(QueryCommand)
       .callsFake((input) =>
-        isFutureJobs(input.FilterExpression)
-          ? { Items: [] }
-          : { Items: [addressItem()] }
+        isFutureJobs(input) ? { Items: [] } : { Items: [addressItem()] }
       );
     const res = await request(app).delete("/customers/c1");
     expect(res.status).toBe(200);

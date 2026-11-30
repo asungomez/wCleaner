@@ -123,13 +123,16 @@ export const deleteAddress = async (
   if (addresses.length === 1) {
     throw new BadRequestError("DELETING_LAST_ADDRESS");
   }
-  await assertNoPendingJobs(addressId);
+  await assertNoPendingJobs(customerId, [addressId]);
   await softDeleteAddress(customerId, addressId);
 };
 
-export const assertNoPendingJobs = async (addressId: string) => {
-  const futureJobs = await getFutureJobsFromAddress(addressId);
-  if (futureJobs.length) {
+export const assertNoPendingJobs = async (
+  customerId: string,
+  addressIds: string[]
+) => {
+  const futureJobs = await getFutureJobs(customerId);
+  if (futureJobs.some((job) => addressIds.includes(job.address_id?.S ?? ""))) {
     throw new BadRequestError("ADDRESS_HAS_PENDING_JOBS");
   }
 };
@@ -207,25 +210,28 @@ export const addCustomerAddress = async (
 const findAddressesByName = async (
   customerId: string,
   addressName: string
-): Promise<Item[] | undefined> => {
-  const response = await dynamoClient.send(
-    new ScanCommand({
-      TableName: tableName(),
-      ExpressionAttributeNames: {
-        "#PK": "PK",
-        "#SK": "SK",
-        "#N": "name",
-      },
-      ExpressionAttributeValues: {
-        ":pk": { S: customerPk(customerId) },
-        ":sk": { S: "address" },
-        ":n": { S: addressName },
-      },
-      FilterExpression: "#PK = :pk AND begins_with(#SK, :sk) AND #N = :n",
-    })
+): Promise<Item[]> =>
+  readAll((page) =>
+    dynamoClient.send(
+      new QueryCommand({
+        TableName: tableName(),
+        ExpressionAttributeNames: {
+          "#PK": "PK",
+          "#SK": "SK",
+          "#N": "name",
+        },
+        ExpressionAttributeValues: {
+          ":pk": { S: customerPk(customerId) },
+          // No underscore: kept as the Scan it replaces had it.
+          ":sk": { S: "address" },
+          ":n": { S: addressName },
+        },
+        KeyConditionExpression: "#PK = :pk AND begins_with(#SK, :sk)",
+        FilterExpression: "#N = :n",
+        ...page,
+      })
+    )
   );
-  return response.Items;
-};
 
 export const getCleaningAddress = async (
   customerId: string,
@@ -271,15 +277,15 @@ export const getCleaningAddresses = async (
 ): Promise<Item[]> =>
   readAll((page) =>
     dynamoClient.send(
-      new ScanCommand({
+      new QueryCommand({
         TableName: tableName(),
         ExpressionAttributeNames: {
           "#PK": "PK",
           "#SK": "SK",
           "#S": "status",
         },
-        FilterExpression:
-          "begins_with(#SK, :sk) AND #PK = :pk AND #S = :status",
+        KeyConditionExpression: "#PK = :pk AND begins_with(#SK, :sk)",
+        FilterExpression: "#S = :status",
         ExpressionAttributeValues: {
           ":pk": { S: customerPk(customerId) },
           ":sk": { S: ADDRESS_SK_PREFIX },
@@ -332,7 +338,7 @@ export const getDueCleaningAddresses = async (
   );
 };
 
-// Start of the latest non-cancelled job at the address; pages until one is found.
+// Start of the latest non-cancelled job at the address, from the customer's own jobs.
 export const getLastCleaningDate = async (
   customerId: string,
   addressId: string | undefined
@@ -341,40 +347,40 @@ export const getLastCleaningDate = async (
     return;
   }
 
-  let ExclusiveStartKey: Item | undefined;
-
-  do {
-    const result = await dynamoClient.send(
+  const jobs = await readAll((page) =>
+    dynamoClient.send(
       new QueryCommand({
         TableName: tableName(),
-        IndexName: "job_start_time",
-        ScanIndexForward: false,
         ExpressionAttributeNames: {
-          "#JSTPK": "job_start_time_pk",
           "#PK": "PK",
+          "#SK": "SK",
+          "#JSTPK": "job_start_time_pk",
+          "#START": "start",
           "#AI": "address_id",
           "#ST": "status",
         },
         ExpressionAttributeValues: {
-          ":aggregator": { N: "1" },
           ":pk": { S: customerPk(customerId) },
+          ":sk": { S: JOB_SK_PREFIX },
+          ":aggregator": { N: "1" },
+          ":number": { S: "N" },
           ":address_id": { S: `${addressId}` },
           ":status": { S: "cancelled" },
         },
-        FilterExpression: "#PK = :pk AND #AI = :address_id AND #ST <> :status",
-        KeyConditionExpression: "#JSTPK = :aggregator",
-        ExclusiveStartKey,
+        KeyConditionExpression: "#PK = :pk AND begins_with(#SK, :sk)",
+        // The first two conditions keep it to the jobs the job_start_time index holds.
+        FilterExpression:
+          "#JSTPK = :aggregator AND attribute_type(#START, :number) AND #AI = :address_id AND #ST <> :status",
+        ProjectionExpression: "#START",
+        ...page,
       })
-    );
+    )
+  );
 
-    if (result.Items?.length) {
-      return +result.Items[0].start.N!;
-    }
-
-    ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-
-  return;
+  return jobs.reduce<number | undefined>(
+    (latest, job) => Math.max(latest ?? -Infinity, +job.start.N!),
+    undefined
+  );
 };
 
 const deleteDueDateForAddress = async (
@@ -439,25 +445,25 @@ export const updateDueDateForAddress = async (
   );
 };
 
-const getFutureJobsFromAddress = async (addressId: string): Promise<Item[]> => {
+const getFutureJobs = async (customerId: string): Promise<Item[]> => {
   const currentDate = `${+new Date()}`;
 
   return readAll((page) =>
     dynamoClient.send(
-      new ScanCommand({
+      new QueryCommand({
         TableName: tableName(),
         ExpressionAttributeNames: {
+          "#PK": "PK",
           "#SK": "SK",
-          "#AID": "address_id",
           "#S": "start",
         },
         ExpressionAttributeValues: {
+          ":pk": { S: customerPk(customerId) },
           ":sk": { S: JOB_SK_PREFIX },
-          ":address_id": { S: addressId },
           ":current_timestamp": { N: currentDate },
         },
-        FilterExpression:
-          "#AID = :address_id AND begins_with(#SK, :sk) AND #S > :current_timestamp",
+        KeyConditionExpression: "#PK = :pk AND begins_with(#SK, :sk)",
+        FilterExpression: "#S > :current_timestamp",
         ...page,
       })
     )

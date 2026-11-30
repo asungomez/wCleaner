@@ -227,6 +227,25 @@ describe("DELETE /job-type/:jobTypeId", () => {
     ]);
   });
 
+  it("unlinks the jobs on every page", async () => {
+    const lastKey = { PK: { S: "customer_c1" }, SK: { S: "job_j1" } };
+    dynamo
+      .on(QueryCommand)
+      .callsFake((input) =>
+        input.ExclusiveStartKey
+          ? { Items: [jobItem({ customerId: "c2", id: "j2" })] }
+          : { Items: [jobItem()], LastEvaluatedKey: lastKey }
+      );
+    const res = await request(app).delete("/job-type/t1");
+    expect(res.status).toBe(200);
+    expect(
+      dynamo.commandCalls(UpdateItemCommand).map((c) => c.args[0].input.Key)
+    ).toEqual([
+      { PK: { S: "customer_c1" }, SK: { S: "job_j1" } },
+      { PK: { S: "customer_c2" }, SK: { S: "job_j2" } },
+    ]);
+  });
+
   it("403s for non-admins", async () => {
     asUser();
     const res = await request(app).delete("/job-type/t1");

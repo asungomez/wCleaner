@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ConditionalCheckFailedException,
   DeleteItemCommand,
+  GetItemCommand,
   PutItemCommand,
   QueryCommand,
   UpdateItemCommand,
@@ -105,6 +107,13 @@ describe("GET /jobs", () => {
       KeyConditionExpression: "#JSTPK = :aggregator",
       Limit: 50,
     });
+    // One lookup per distinct assignee, none for the caller.
+    expect(
+      cognito
+        .commandCalls(AdminGetUserCommand)
+        .map((c) => c.args[0].input.Username)
+        .sort()
+    ).toEqual(["ghost-sub", "user-sub"]);
   });
 
   it("returns only the caller's jobs, without assignedTo, for non-admins", async () => {
@@ -137,8 +146,8 @@ describe("GET /jobs", () => {
     expect(input.ExpressionAttributeValues?.[":assigned_to"]).toEqual({
       S: "user-sub",
     });
-    // Only the caller lookup; no assignee lookups.
-    expect(cognito.commandCalls(AdminGetUserCommand)).toHaveLength(1);
+    // No assignee lookups, and the caller's attributes aren't needed here.
+    expect(cognito.commandCalls(AdminGetUserCommand)).toHaveLength(0);
   });
 
   it("pages with a token that round-trips into ExclusiveStartKey", async () => {
@@ -668,9 +677,17 @@ describe("PUT /customers/:customerId/jobs/:jobId/status", () => {
       TableName: TABLE,
       Key: { PK: { S: "customer_c1" }, SK: { S: "job_j1" } },
       UpdateExpression: "SET #ST = :status",
+      ConditionExpression: "attribute_exists(PK)",
       ExpressionAttributeNames: { "#ST": "status" },
       ExpressionAttributeValues: { ":status": { S: "completed" } },
     });
+    // The route's own read is the only one.
+    expect(
+      dynamo.commandCalls(GetItemCommand).map((c) => c.args[0].input.Key)
+    ).toEqual([
+      { PK: { S: "customer_c1" }, SK: { S: "job_j1" } },
+      { PK: { S: "customer_c1" }, SK: { S: "address_a1" } },
+    ]);
     expect(updates[1]).toMatchObject({
       Key: { PK: { S: "customer_c1" }, SK: { S: "address_a1" } },
       UpdateExpression: "REMOVE #DD",
@@ -714,6 +731,20 @@ describe("PUT /customers/:customerId/jobs/:jobId/status", () => {
   });
 
   it("404s for an unknown job", async () => {
+    const res = await request(app)
+      .put("/customers/c1/jobs/j1/status")
+      .send({ status: "completed" });
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Job not found" });
+  });
+
+  it("404s when the job is deleted before the update", async () => {
+    seed(jobItem());
+    dynamo
+      .on(UpdateItemCommand)
+      .rejects(
+        new ConditionalCheckFailedException({ message: "gone", $metadata: {} })
+      );
     const res = await request(app)
       .put("/customers/c1/jobs/j1/status")
       .send({ status: "completed" });

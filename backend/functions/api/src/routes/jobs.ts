@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getJobUsers, type UserInfo } from "../authentication";
+import { getCallerInfo, getJobUsers, type UserInfo } from "../authentication";
 import { updateDueDateForAddress } from "../db/addresses";
 import {
   addCustomerJob,
@@ -9,6 +9,7 @@ import {
   getCustomerJobs,
   getJob,
   getJobCustomers,
+  getJobItem,
   getJobs,
   getOverdueJobs,
   updateJobStatus,
@@ -111,17 +112,20 @@ jobsRouter.get("/customers/:customerId/jobs/:jobId", async function (req, res) {
   try {
     const jobFromDb = await getJob(customerId, jobId);
     const mappedJob = mapJob(jobFromDb);
+    if (!isAdmin && jobFromDb.assigned_to?.S !== userSub) {
+      res.status(401).json({ message: "User not allowed to visit this job" });
+      return;
+    }
+    const noJobUsers: Record<string, UserInfo> = {};
+    const [jobUsers, jobType, addresses] = await Promise.all([
+      isAdmin ? getJobUsers([jobFromDb]) : noJobUsers,
+      getJobType(mappedJob.jobTypeId),
+      getAddressesForJobs([mappedJob]),
+    ]);
     let job;
     if (isAdmin) {
-      const assignedTo = await getJobUsers([jobFromDb]);
-      job = { ...mappedJob, assignedTo: assignedTo[String(mappedJob.id)] };
+      job = { ...mappedJob, assignedTo: jobUsers[String(mappedJob.id)] };
     } else {
-      const assignedTo = jobFromDb.assigned_to?.S;
-      if (assignedTo !== userSub) {
-        res.status(401).json({ message: "User not allowed to visit this job" });
-        return;
-      }
-
       const customer = mappedJob.customer!;
       const restrictedCustomer = {
         id: customer.id,
@@ -134,9 +138,7 @@ jobsRouter.get("/customers/:customerId/jobs/:jobId", async function (req, res) {
       };
       job = { ...mappedJob, customer: restrictedCustomer };
     }
-    const jobType = await getJobType(job.jobTypeId);
     const jobTypeName = mapJobType(jobType).name;
-    const addresses = await getAddressesForJobs([job]);
     const address = addresses[`${job.customerId}_${job.addressId}`];
 
     res.json({
@@ -194,11 +196,11 @@ jobsRouter.get("/customers/:customerId/jobs", async function (req, res) {
 
   const responseToken = generateToken(lastEvaluatedKey);
   const jobs = items.map(mapCustomerJobs);
-  let jobUsers: Record<string, UserInfo> = {};
-  if (isAdmin) {
-    jobUsers = await getJobUsers(items);
-  }
-  const addresses = await getAddressesForJobs(jobs);
+  const noJobUsers: Record<string, UserInfo> = {};
+  const [jobUsers, addresses] = await Promise.all([
+    isAdmin ? getJobUsers(items) : noJobUsers,
+    getAddressesForJobs(jobs),
+  ]);
   const enrichedJobs = jobs.map((job) => {
     const address = addresses[`${job.customerId}_${job.addressId}`];
     return {
@@ -219,9 +221,6 @@ jobsRouter.post("/customers/:customerId/job", async function (req, res) {
   const customerId = req.params.customerId;
   const job = mapJobFromRequestBody(req.body);
   const userSub = req.authData?.userSub;
-  const email = req.authData?.userInfo?.email;
-  const name = req.authData?.userInfo?.name;
-  const color = req.authData?.userInfo?.color;
   const groups = req.authData?.groups;
   const isAdmin = groups?.includes("Admin");
 
@@ -229,6 +228,8 @@ jobsRouter.post("/customers/:customerId/job", async function (req, res) {
   if (isAdmin && job?.assignedTo) {
     assignedTo = job.assignedTo;
   }
+  // Before the write, so a Cognito failure leaves nothing behind.
+  const { email, name, color } = (await getCallerInfo(req)) ?? {};
   const createdJob = await addCustomerJob(customerId, job, assignedTo).catch(
     withMessages({ CUSTOMER_NOT_FOUND: "Customer not registered!" })
   );
@@ -276,7 +277,7 @@ jobsRouter.put(
     const { userSub, isAdmin } = requireCaller(req);
     const jobNotFound = withMessages({ JOB_NOT_FOUND: "Job not found" });
 
-    const jobFromDb = await getJob(customerId, jobId).catch(jobNotFound);
+    const jobFromDb = await getJobItem(customerId, jobId).catch(jobNotFound);
 
     if (!isAdmin && jobFromDb.assigned_to?.S !== userSub) {
       throw new ForbiddenError("User unauthorized");
@@ -301,7 +302,7 @@ jobsRouter.delete(
   async function (req, res) {
     const customerId = req.params.customerId;
     const jobId = req.params.jobId;
-    const jobFromDb = await getJob(customerId, jobId);
+    const jobFromDb = await getJobItem(customerId, jobId);
     await deleteJobFromCustomer(customerId, jobId);
     await updateDueDateForAddress(customerId, jobFromDb.address_id.S);
     res.json({ message: "Job Deleted" });

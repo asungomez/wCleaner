@@ -20,6 +20,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { Claims } from "../../shared/caller";
 import { createApp } from "./app";
+import { batchGetRetry } from "./db/batch";
 import type { Item } from "./types";
 
 process.env.TZ = "UTC";
@@ -70,6 +71,7 @@ export const resetMocks = () => {
   table = [];
   dynamo.reset();
   cognito.reset();
+  batchGetRetry.delayMs = 0;
   dynamo.on(GetItemCommand).callsFake(({ Key }) => ({ Item: find(Key) }));
   dynamo.on(BatchGetItemCommand).callsFake(({ RequestItems }) => ({
     Responses: Object.fromEntries(

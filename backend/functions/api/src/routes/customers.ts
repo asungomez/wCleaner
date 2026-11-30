@@ -19,7 +19,7 @@ import { withMessages } from "../errors";
 import { str } from "../http";
 import { mapCleaningAddress, mapCustomer } from "../mappers";
 import { generateToken, parseToken } from "../token";
-import type { NewCleaningAddress } from "../types";
+import type { CleaningAddressChanges, NewCleaningAddress } from "../types";
 
 type AddressBody = { id?: string };
 
@@ -148,10 +148,12 @@ customersRouter.put("/customers/:id", async function (req, res) {
     const addressesToBeUpdated = cleaningAddresses.filter(
       (address: AddressBody) => address.id
     );
-    for (const address of addressesToBeUpdated) {
-      await editAddress(editedCustomer.id, address);
-      await updateDueDateForAddress(editedCustomer.id, address.id);
-    }
+    await Promise.all(
+      addressesToBeUpdated.map(async (address: CleaningAddressChanges) => {
+        await editAddress(editedCustomer.id, address);
+        await updateDueDateForAddress(editedCustomer.id, address.id);
+      })
+    );
     const editedCleaningAddresses = await getCleaningAddresses(
       editedCustomer.id
     );

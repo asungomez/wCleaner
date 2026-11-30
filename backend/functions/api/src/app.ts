@@ -46,8 +46,8 @@ export const createApp = (claims: ClaimsSource) => {
     next();
   });
   app.use(attachCaller(claims));
-  app.use(async (req, _res, next) => {
-    req.authData = await getAuthData(req);
+  app.use((req, _res, next) => {
+    req.authData = getAuthData(req);
     next();
   });
 

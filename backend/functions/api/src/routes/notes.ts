@@ -4,6 +4,7 @@ import {
   deleteCustomerNote,
   editCustomerNote,
 } from "../db/notes";
+import { getCallerInfo } from "../authentication";
 import { withMessages } from "../errors";
 
 export const notesRouter = Router();
@@ -22,7 +23,7 @@ notesRouter.post("/customers/:customerId/note", async function (req, res) {
     return;
   }
 
-  const author = req.authData?.userInfo?.name;
+  const author = (await getCallerInfo(req))?.name;
   const timestamp = Date.now();
 
   const note = {
@@ -51,10 +52,6 @@ notesRouter.put(
     const customerId = req.params.customerId;
     const noteId = req.params.noteId;
     const { title, content, isFavourite = false } = req.body;
-    const updatedBy =
-      req.authData?.userInfo?.name ??
-      req.authData?.userInfo?.email ??
-      req.authData?.userInfo?.userSub;
 
     if (!title) {
       res.status(400).json({ error: "Title cannot be empty" });
@@ -65,6 +62,10 @@ notesRouter.put(
       res.status(400).json({ error: "Content cannot be empty" });
       return;
     }
+
+    const callerInfo = await getCallerInfo(req);
+    const updatedBy =
+      callerInfo?.name ?? callerInfo?.email ?? callerInfo?.userSub;
 
     const note = {
       title,

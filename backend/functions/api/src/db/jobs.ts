@@ -1,4 +1,5 @@
 import {
+  ConditionalCheckFailedException,
   DeleteItemCommand,
   GetItemCommand,
   PutItemCommand,
@@ -68,10 +69,10 @@ export const addCustomerJob = async (
   return { ...job, id: jobId, assignedTo: { sub: assignedTo } };
 };
 
-export const getJob = async (
+export const getJobItem = async (
   customerId: string,
   jobId: string
-): Promise<JobItem> => {
+): Promise<Item> => {
   const job = await dynamoClient.send(
     new GetItemCommand({
       TableName: tableName(),
@@ -85,9 +86,18 @@ export const getJob = async (
   if (!job.Item) {
     throw new NotFoundError("JOB_NOT_FOUND");
   }
-  const customer = await getCustomerById(customerId);
+  return job.Item;
+};
 
-  return Object.assign({}, job.Item, { customer });
+export const getJob = async (
+  customerId: string,
+  jobId: string
+): Promise<JobItem> => {
+  const [job, customer] = await Promise.all([
+    getJobItem(customerId, jobId),
+    getCustomerById(customerId),
+  ]);
+  return Object.assign({}, job, { customer });
 };
 
 export const getJobs = async (
@@ -404,32 +414,30 @@ export const updateJobStatus = async (
     throw new BadRequestError("INVALID_JOB");
   }
 
-  const key: Item = {
-    PK: { S: customerPk(customerId) },
-    SK: { S: jobSk(jobId) },
-  };
-
-  const job = await dynamoClient.send(
-    new GetItemCommand({ TableName: tableName(), Key: key })
-  );
-
-  if (!job.Item) {
-    throw new NotFoundError("JOB_NOT_FOUND");
+  try {
+    await dynamoClient.send(
+      new UpdateItemCommand({
+        TableName: tableName(),
+        Key: {
+          PK: { S: customerPk(customerId) },
+          SK: { S: jobSk(jobId) },
+        },
+        UpdateExpression: "SET #ST = :status",
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeNames: {
+          "#ST": "status",
+        },
+        ExpressionAttributeValues: {
+          ":status": { S: status },
+        },
+      })
+    );
+  } catch (error) {
+    if (error instanceof ConditionalCheckFailedException) {
+      throw new NotFoundError("JOB_NOT_FOUND");
+    }
+    throw error;
   }
-
-  await dynamoClient.send(
-    new UpdateItemCommand({
-      TableName: tableName(),
-      Key: key,
-      UpdateExpression: "SET #ST = :status",
-      ExpressionAttributeNames: {
-        "#ST": "status",
-      },
-      ExpressionAttributeValues: {
-        ":status": { S: status },
-      },
-    })
-  );
 };
 
 export const deleteJobFromCustomer = async (

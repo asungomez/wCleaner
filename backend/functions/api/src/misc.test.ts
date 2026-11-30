@@ -135,9 +135,20 @@ describe("PUT /customers/:customerId/files", () => {
 });
 
 describe("caller lookup", () => {
-  it("fetches the caller's Cognito attributes on every request", async () => {
+  it("doesn't fetch the caller's Cognito attributes on routes that don't use them", async () => {
     asUser();
-    await request(app).get("/job-types");
+    const res = await request(app).get("/job-types");
+    expect(res.status).toBe(200);
+    expect(cognito.calls()).toHaveLength(0);
+  });
+
+  it("fetches them once on routes that do", async () => {
+    asUser();
+    seed(customerItem());
+    const res = await request(app)
+      .post("/customers/c1/note")
+      .send({ title: "Gate", content: "Code 1234" });
+    expect(res.body.note.author).toBe("Uma User");
     expect(
       cognito.commandCalls(AdminGetUserCommand).map((c) => c.args[0].input)
     ).toEqual([{ UserPoolId: "eu-west-2_pool", Username: "user-sub" }]);
