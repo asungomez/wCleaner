@@ -1,116 +1,77 @@
-import type { Express } from "express";
+import { Router } from "express";
+import { getCleaningAddress } from "../db/addresses";
 import {
   createInvoice,
   deleteInvoice,
   editInvoiceContent,
   getAddressesForInvoices,
-  getCleaningAddress,
   getCustomerInvoices,
   getCustomersForInvoices,
   getInvoice,
   getInvoices,
-  getInvoiceSettings,
   updateInvoicePaid,
-  updateInvoiceSettings,
-} from "../db";
-import { mapCleaningAddress, mapInvoice, mapInvoiceSettings } from "../mappers";
+} from "../db/invoices";
+import { str } from "../http";
+import { mapCleaningAddress, mapInvoice } from "../mappers";
 import { generateToken, parseToken } from "../token";
 
-const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+export const invoicesRouter = Router();
 
-const DEFAULT_INVOICE_SETTINGS = {
-  companyName: "LOGO",
-  logoUrl: "",
-  companyAddressLines: ["123 Business Street", "London, UK"],
-  companyPhone: "020 7000 0000",
-  companyEmail: "",
-  companyWebsite: "www.website.co.uk",
-  bankDetails: "Bank: Barclays | Sort Code: 00-00-00 | Acc: 12345678",
-  paymentInfo: "Payment due within 14 days. Thank you for your business!",
-  footerNotes: "",
-};
+invoicesRouter.get("/invoices", async function (req, res) {
+  const nextToken = str(req.query.nextToken);
+  const paginate = req.query.paginate !== "false";
 
-export const setInvoicesRoutes = (app: Express) => {
-  app.get("/settings/invoice", async function (_req, res) {
-    const item = await getInvoiceSettings();
+  const sortBy = str(req.query.sortBy) ?? "invoiceNumber";
+  const direction = str(req.query.sortDirection) ?? "desc";
 
-    res.json({
-      settings: item ? mapInvoiceSettings(item) : DEFAULT_INVOICE_SETTINGS,
-    });
-  });
+  const from = req.query.from ? Number(req.query.from) : undefined;
+  const to = req.query.to ? Number(req.query.to) : undefined;
 
-  app.put("/settings/invoice", async function (req, res) {
-    const groups = req.authData?.groups ?? [];
-    const isAdmin = groups.includes("Admin");
+  const paid =
+    req.query.paid === undefined ? undefined : req.query.paid === "true";
 
-    if (!isAdmin) {
-      res.status(403).json({ error: "UNAUTHORIZED" });
-      return;
+  const exclusiveStartKey =
+    nextToken && typeof nextToken === "string" && nextToken.trim().length
+      ? parseToken(nextToken)
+      : undefined;
+
+  const { items, lastEvaluatedKey } = await getInvoices(
+    {
+      exclusiveStartKey,
+      enabled: paginate,
+    },
+    {
+      sortBy,
+      direction,
+    },
+    {
+      from,
+      to,
+      paid,
     }
+  );
 
-    const settings = {
-      ...DEFAULT_INVOICE_SETTINGS,
-      ...req.body,
-    };
+  let invoices = items.map(mapInvoice);
 
-    const updatedSettings = await updateInvoiceSettings(settings);
+  const [addresses, customers] = await Promise.all([
+    getAddressesForInvoices(invoices),
+    getCustomersForInvoices(invoices),
+  ]);
 
-    res.json({ settings: updatedSettings });
-  });
+  invoices = invoices.map((invoice) => ({
+    ...invoice,
+    address: addresses[`${invoice.customerId}_${invoice.addressId}`],
+    customer: customers[invoice.customerId],
+  }));
 
-  app.get("/invoices", async function (req, res) {
-    const nextToken = str(req.query.nextToken);
-    const paginate = req.query.paginate !== "false";
+  const responseToken = generateToken(lastEvaluatedKey);
 
-    const sortBy = str(req.query.sortBy) ?? "invoiceNumber";
-    const direction = str(req.query.sortDirection) ?? "desc";
+  res.json({ invoices, nextToken: responseToken });
+});
 
-    const from = req.query.from ? Number(req.query.from) : undefined;
-    const to = req.query.to ? Number(req.query.to) : undefined;
-
-    const paid =
-      req.query.paid === undefined ? undefined : req.query.paid === "true";
-
-    const exclusiveStartKey =
-      nextToken && typeof nextToken === "string" && nextToken.trim().length
-        ? parseToken(nextToken)
-        : undefined;
-
-    const { items, lastEvaluatedKey } = await getInvoices(
-      {
-        exclusiveStartKey,
-        enabled: paginate,
-      },
-      {
-        sortBy,
-        direction,
-      },
-      {
-        from,
-        to,
-        paid,
-      }
-    );
-
-    let invoices = items.map(mapInvoice);
-
-    const [addresses, customers] = await Promise.all([
-      getAddressesForInvoices(invoices),
-      getCustomersForInvoices(invoices),
-    ]);
-
-    invoices = invoices.map((invoice) => ({
-      ...invoice,
-      address: addresses[`${invoice.customerId}_${invoice.addressId}`],
-      customer: customers[invoice.customerId],
-    }));
-
-    const responseToken = generateToken(lastEvaluatedKey);
-
-    res.json({ invoices, nextToken: responseToken });
-  });
-
-  app.get("/customers/:customerId/invoices", async function (req, res) {
+invoicesRouter.get(
+  "/customers/:customerId/invoices",
+  async function (req, res) {
     const nextToken = str(req.query.nextToken);
     const limitParameter = str(req.query.limit);
     const limit = limitParameter ? +limitParameter : 50;
@@ -142,9 +103,12 @@ export const setInvoicesRoutes = (app: Express) => {
     const responseToken = generateToken(lastEvaluatedKey);
 
     res.json({ invoices, nextToken: responseToken });
-  });
+  }
+);
 
-  app.post("/customers/:customerId/jobs/:jobId/invoice", async (req, res) => {
+invoicesRouter.post(
+  "/customers/:customerId/jobs/:jobId/invoice",
+  async (req, res) => {
     const { customerId, jobId } = req.params;
 
     const { date, description, addressId, firstInvoiceNumber } = req.body;
@@ -240,9 +204,12 @@ export const setInvoicesRoutes = (app: Express) => {
 
       throw err;
     }
-  });
+  }
+);
 
-  app.put("/customers/:customerId/jobs/:jobId/invoice", async (req, res) => {
+invoicesRouter.put(
+  "/customers/:customerId/jobs/:jobId/invoice",
+  async (req, res) => {
     const { customerId, jobId } = req.params;
     const { date, description, addressId } = req.body;
 
@@ -270,9 +237,12 @@ export const setInvoicesRoutes = (app: Express) => {
 
       throw err;
     }
-  });
+  }
+);
 
-  app.delete("/customers/:customerId/jobs/:jobId/invoice", async (req, res) => {
+invoicesRouter.delete(
+  "/customers/:customerId/jobs/:jobId/invoice",
+  async (req, res) => {
     const { customerId, jobId } = req.params;
 
     try {
@@ -294,9 +264,12 @@ export const setInvoicesRoutes = (app: Express) => {
 
       throw err;
     }
-  });
+  }
+);
 
-  app.get("/customers/:customerId/jobs/:jobId/invoice", async (req, res) => {
+invoicesRouter.get(
+  "/customers/:customerId/jobs/:jobId/invoice",
+  async (req, res) => {
     const { jobId, customerId } = req.params;
 
     const invoice = await getInvoice(customerId, jobId);
@@ -316,39 +289,39 @@ export const setInvoicesRoutes = (app: Express) => {
         address: addressFromDB ? mapCleaningAddress(addressFromDB) : undefined,
       },
     });
-  });
+  }
+);
 
-  app.put(
-    "/customers/:customerId/jobs/:jobId/invoice/paid",
-    async (req, res) => {
-      const { jobId, customerId } = req.params;
-      const { paid } = req.body;
+invoicesRouter.put(
+  "/customers/:customerId/jobs/:jobId/invoice/paid",
+  async (req, res) => {
+    const { jobId, customerId } = req.params;
+    const { paid } = req.body;
 
-      try {
-        const groups = req.authData?.groups || [];
-        const isAdmin = groups.includes("Admin");
+    try {
+      const groups = req.authData?.groups || [];
+      const isAdmin = groups.includes("Admin");
 
-        if (!isAdmin) {
-          res.status(403).json({ error: "User unauthorized" });
-          return;
-        }
-
-        if (typeof paid !== "boolean") {
-          res.status(400).json({ error: "INVALID_PAID_VALUE" });
-          return;
-        }
-
-        const invoice = await updateInvoicePaid(customerId, jobId, paid);
-
-        res.json({ invoice });
-      } catch (err) {
-        if (err === "INVOICE_NOT_FOUND") {
-          res.status(404).json({ error: "INVOICE_NOT_FOUND" });
-          return;
-        }
-
-        throw err;
+      if (!isAdmin) {
+        res.status(403).json({ error: "User unauthorized" });
+        return;
       }
+
+      if (typeof paid !== "boolean") {
+        res.status(400).json({ error: "INVALID_PAID_VALUE" });
+        return;
+      }
+
+      const invoice = await updateInvoicePaid(customerId, jobId, paid);
+
+      res.json({ invoice });
+    } catch (err) {
+      if (err === "INVOICE_NOT_FOUND") {
+        res.status(404).json({ error: "INVOICE_NOT_FOUND" });
+        return;
+      }
+
+      throw err;
     }
-  );
-};
+  }
+);
