@@ -23,6 +23,7 @@ import {
   customerPk,
   PROFILE_SK,
 } from "./keys";
+import { readAll, readPage, type SendPage } from "./paginate";
 
 const generateSlug = async (
   email: string | undefined,
@@ -248,20 +249,12 @@ export const getCustomers = async (
     ":status": { S: "active" },
   };
 
-  let params: ScanCommandInput = {
+  const params: ScanCommandInput = {
     TableName: tableName(),
     ExpressionAttributeNames: names,
     ExpressionAttributeValues: values,
     IndexName: "status-index",
   };
-
-  if (enabled) {
-    params.Limit = limit;
-
-    if (exclusiveStartKey && Object.keys(exclusiveStartKey).length > 0) {
-      params.ExclusiveStartKey = exclusiveStartKey;
-    }
-  }
 
   if (searchInput?.length) {
     names["#NL"] = "name_lowercase";
@@ -293,19 +286,18 @@ export const getCustomers = async (
 
   params.FilterExpression = filterExpressions.join(" AND ");
 
+  const send: SendPage = (page) =>
+    dynamoClient.send(new ScanCommand({ ...params, ...page }));
+
   if (firstPageOnly) {
-    const scanBatchSize = 100;
     const items: Item[] = [];
     let lastEvaluatedKey: Item | undefined;
 
     do {
-      const result = await dynamoClient.send(
-        new ScanCommand({
-          ...params,
-          Limit: scanBatchSize,
-          ExclusiveStartKey: lastEvaluatedKey,
-        })
-      );
+      const result = await send({
+        Limit: 100,
+        ExclusiveStartKey: lastEvaluatedKey,
+      });
 
       items.push(...(result.Items ?? []));
       lastEvaluatedKey = result.LastEvaluatedKey;
@@ -314,49 +306,16 @@ export const getCustomers = async (
     return { items: items.slice(0, limit) };
   }
 
-  let result = await dynamoClient.send(new ScanCommand(params));
-
-  const items = result.Items || [];
-  let lastEvaluatedKey: Item | null = null;
-
-  while (enabled && result.LastEvaluatedKey && items.length < limit) {
-    params = {
-      ...params,
-      ExclusiveStartKey: result.LastEvaluatedKey,
-      Limit: limit - items.length,
-    };
-
-    result = await dynamoClient.send(new ScanCommand(params));
-
-    items.push(...(result.Items || []));
-  }
-
-  if (enabled && result.LastEvaluatedKey) {
-    params = {
-      ...params,
-      ExclusiveStartKey: result.LastEvaluatedKey,
-      Limit: 50,
-    };
-    const nextOne = await dynamoClient.send(new ScanCommand(params));
-    if (nextOne.Items?.length) {
-      lastEvaluatedKey = result.LastEvaluatedKey;
-    }
-  }
-
   if (!enabled) {
-    while (result.LastEvaluatedKey) {
-      params = {
-        ...params,
-        ExclusiveStartKey: result.LastEvaluatedKey,
-      };
-
-      result = await dynamoClient.send(new ScanCommand(params));
-
-      items.push(...(result.Items || []));
-    }
+    return { items: await readAll(send), lastEvaluatedKey: null };
   }
 
-  return { items, lastEvaluatedKey };
+  const { items, lastEvaluatedKey } = await readPage(send, {
+    startKey: exclusiveStartKey,
+    limit,
+  });
+
+  return { items, lastEvaluatedKey: lastEvaluatedKey ?? null };
 };
 
 export const getActiveCustomersCount = async (): Promise<number> => {
@@ -412,15 +371,9 @@ export const getOutcodes = async (): Promise<{ outcodes: string[] }> => {
     IndexName: "status-index",
   };
 
-  let result = await dynamoClient.send(new ScanCommand(params));
-  const items = result.Items!;
-
-  while (result.LastEvaluatedKey) {
-    result = await dynamoClient.send(
-      new ScanCommand({ ...params, ExclusiveStartKey: result.LastEvaluatedKey })
-    );
-    items.push(...result.Items!);
-  }
+  const items = await readAll((page) =>
+    dynamoClient.send(new ScanCommand({ ...params, ...page }))
+  );
 
   const outcodes: string[] = [];
   for (let index = 0; index < items.length; index++) {

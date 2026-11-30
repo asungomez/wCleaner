@@ -5,7 +5,6 @@ import {
   QueryCommand,
   UpdateItemCommand,
   type QueryCommandInput,
-  type QueryCommandOutput,
 } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
 import dayjs from "dayjs";
@@ -34,6 +33,7 @@ import {
 } from "./client";
 import { getCustomerById } from "./customers";
 import { customerPk, JOB_SK_PREFIX, jobSk } from "./keys";
+import { readAll, readPage, type SendPage } from "./paginate";
 
 export const addCustomerJob = async (
   customerId: string,
@@ -115,11 +115,6 @@ export const getJobs = async (
     KeyConditionExpression: "#JSTPK = :aggregator",
   };
 
-  if (paginate) {
-    params.ExclusiveStartKey = exclusiveStartKey;
-    params.Limit = PAGE_SIZE;
-  }
-
   const filterExpressions: string[] = [];
 
   if (isPaid !== undefined) {
@@ -159,47 +154,14 @@ export const getJobs = async (
       .join(" AND ");
   }
 
-  let result = await dynamoClient.send(new QueryCommand(params));
+  const send: SendPage = (page) =>
+    dynamoClient.send(new QueryCommand({ ...params, ...page }));
 
-  const items = result.Items || [];
-  let lastEvaluatedKey: Item | undefined;
-
-  if (paginate) {
-    while (result.LastEvaluatedKey && items.length < PAGE_SIZE) {
-      result = await dynamoClient.send(
-        new QueryCommand({
-          ...params,
-          ExclusiveStartKey: result.LastEvaluatedKey,
-          Limit: PAGE_SIZE - items.length,
-        })
-      );
-      items.push(...(result.Items || []));
-    }
-
-    const nextItem = await dynamoClient.send(
-      new QueryCommand({
-        ...params,
-        ExclusiveStartKey: result.LastEvaluatedKey,
-        Limit: 1,
-      })
-    );
-
-    if ((nextItem.Items || []).length > 0) {
-      lastEvaluatedKey = result.LastEvaluatedKey;
-    }
-  } else {
-    while (result.LastEvaluatedKey) {
-      result = await dynamoClient.send(
-        new QueryCommand({
-          ...params,
-          ExclusiveStartKey: result.LastEvaluatedKey,
-        })
-      );
-      items.push(...(result.Items || []));
-    }
+  if (!paginate) {
+    return { items: await readAll(send) };
   }
 
-  return { items, lastEvaluatedKey };
+  return readPage(send, { startKey: exclusiveStartKey, limit: PAGE_SIZE });
 };
 
 export const getOverdueJobs = async (
@@ -236,22 +198,9 @@ export const getOverdueJobs = async (
     },
   };
 
-  const items: Item[] = [];
-  let exclusiveStartKey: Item | undefined;
-
-  do {
-    const result = await dynamoClient.send(
-      new QueryCommand({
-        ...params,
-        ExclusiveStartKey: exclusiveStartKey,
-      })
-    );
-
-    items.push(...(result.Items || []));
-    exclusiveStartKey = result.LastEvaluatedKey;
-  } while (exclusiveStartKey);
-
-  return items;
+  return readAll((page) =>
+    dynamoClient.send(new QueryCommand({ ...params, ...page }))
+  );
 };
 
 export const getJobCustomers = async <T extends { customerId?: string }>(
@@ -357,54 +306,17 @@ export const getCustomerJobs = async (
       .join(" AND ");
   }
 
-  const pageLimit = Number(limit);
-  const items: Item[] = [];
-  let lastEvaluatedKey = exclusiveStartKey;
+  const { items, lastEvaluatedKey } = await readPage(
+    (page) => dynamoClient.send(new QueryCommand({ ...params, ...page })),
+    { startKey: exclusiveStartKey, limit: Number(limit) }
+  );
 
-  do {
-    const result = await dynamoClient.send(
-      new QueryCommand({
-        ...params,
-        ExclusiveStartKey: lastEvaluatedKey,
-        Limit: pageLimit - items.length,
-      })
-    );
-
-    const normalized = (result.Items || []).map((job) => ({
+  return {
+    items: items.map((job) => ({
       ...job,
       status: job.status ?? { S: "pending" },
       payment_method: job.payment_method ?? { S: "none" },
-    }));
-
-    items.push(...normalized);
-    lastEvaluatedKey = result.LastEvaluatedKey;
-  } while (lastEvaluatedKey && items.length < pageLimit);
-  if (lastEvaluatedKey) {
-    let nextKey: Item | undefined = lastEvaluatedKey;
-    let hasMore = false;
-
-    while (nextKey && !hasMore) {
-      const result: QueryCommandOutput = await dynamoClient.send(
-        new QueryCommand({
-          ...params,
-          ExclusiveStartKey: nextKey,
-          Limit: 1,
-        })
-      );
-
-      if (result.Items?.length) {
-        hasMore = true;
-      }
-
-      nextKey = result.LastEvaluatedKey;
-    }
-
-    if (!hasMore) {
-      lastEvaluatedKey = undefined;
-    }
-  }
-  return {
-    items,
+    })),
     lastEvaluatedKey,
   };
 };

@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { Item, JobTypeInput } from "../types";
 import { dynamoClient, tableName } from "./client";
 import { JOB_TYPE_PK_PREFIX, JOB_TYPE_SK, jobTypePk } from "./keys";
+import { readAll } from "./paginate";
 
 export const addJobType = async (jobType: JobTypeInput) => {
   if (!jobType.name?.length) {
@@ -102,24 +103,25 @@ export const getJobType = async (
 };
 
 export const getJobTypes = async (): Promise<{ items: Item[] }> => {
-  const result = await dynamoClient.send(
-    new ScanCommand({
-      TableName: tableName(),
-      ExpressionAttributeNames: {
-        "#PK": "PK",
-        "#SK": "SK",
-      },
-      ExpressionAttributeValues: {
-        ":sk": { S: JOB_TYPE_SK },
-        ":pk": { S: "job_type" },
-      },
-      FilterExpression: "begins_with(#PK, :pk) AND #SK = :sk",
-    })
+  const items = await readAll((page) =>
+    dynamoClient.send(
+      new ScanCommand({
+        TableName: tableName(),
+        ExpressionAttributeNames: {
+          "#PK": "PK",
+          "#SK": "SK",
+        },
+        ExpressionAttributeValues: {
+          ":sk": { S: JOB_TYPE_SK },
+          ":pk": { S: "job_type" },
+        },
+        FilterExpression: "begins_with(#PK, :pk) AND #SK = :sk",
+        ...page,
+      })
+    )
   );
 
-  return {
-    items: result.Items!,
-  };
+  return { items };
 };
 
 export const editJobType = async (

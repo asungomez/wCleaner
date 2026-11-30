@@ -31,6 +31,7 @@ import {
 } from "./batch";
 import { dynamoClient, PAGE_SIZE, tableName, type Paginated } from "./client";
 import { getNextInvoiceNumber, makeFreeItemKey } from "./invoiceNumbers";
+import { readAll, readPage, type SendPage } from "./paginate";
 import {
   customerPk,
   INVOICE_ALLOCATOR_CONFIG_SK,
@@ -112,14 +113,6 @@ export const getInvoices = async (
 
   const filterExpressions: string[] = [];
 
-  if (enabled) {
-    params.Limit = limit;
-
-    if (exclusiveStartKey && Object.keys(exclusiveStartKey).length > 0) {
-      params.ExclusiveStartKey = exclusiveStartKey;
-    }
-  }
-
   if (hasDateFilter) {
     names["#d"] = "start";
   }
@@ -172,47 +165,28 @@ export const getInvoices = async (
             .join(" AND ");
   }
 
-  let result = await dynamoClient.send(new QueryCommand(params));
+  const send: SendPage = (page) =>
+    dynamoClient.send(new QueryCommand({ ...params, ...page }));
 
-  const items = result.Items || [];
-  let lastEvaluatedKey: Item | null = null;
-
-  if (enabled) {
-    if (result.LastEvaluatedKey) {
-      const nextItem = await dynamoClient.send(
-        new QueryCommand({
-          ...params,
-          ExclusiveStartKey: result.LastEvaluatedKey,
-          Limit: 1,
-        })
-      );
-
-      if ((nextItem.Items || []).length > 0) {
-        lastEvaluatedKey = result.LastEvaluatedKey;
-      }
-    }
-  } else {
-    while (result.LastEvaluatedKey) {
-      result = await dynamoClient.send(
-        new QueryCommand({
-          ...params,
-          ExclusiveStartKey: result.LastEvaluatedKey,
-        })
-      );
-      items.push(...(result.Items || []));
-    }
+  if (!enabled) {
+    return { items: await readAll(send), lastEvaluatedKey: null };
   }
 
-  return { items, lastEvaluatedKey };
+  const { items, lastEvaluatedKey } = await readPage(send, {
+    startKey: exclusiveStartKey,
+    limit,
+  });
+
+  return { items, lastEvaluatedKey: lastEvaluatedKey ?? null };
 };
 
 export const getCustomerInvoices = async (
   customerId: string,
   pagination: CustomerInvoicePagination
 ): Promise<Paginated> => {
-  const { exclusiveStartKey, limit, enabled } = pagination;
+  const { exclusiveStartKey, limit = PAGE_SIZE, enabled } = pagination;
 
-  let params: QueryCommandInput = {
+  const params: QueryCommandInput = {
     TableName: tableName(),
     KeyConditionExpression: "#PK = :pk AND begins_with(#SK, :jobPrefix)",
     FilterExpression: "attribute_exists(#IN)",
@@ -227,52 +201,19 @@ export const getCustomerInvoices = async (
     },
   };
 
-  if (enabled) {
-    params.Limit = limit;
+  const send: SendPage = (page) =>
+    dynamoClient.send(new QueryCommand({ ...params, ...page }));
 
-    if (exclusiveStartKey && Object.keys(exclusiveStartKey).length > 0) {
-      params.ExclusiveStartKey = exclusiveStartKey;
-    }
+  if (!enabled) {
+    return { items: await readAll(send), lastEvaluatedKey: null };
   }
 
-  let result = await dynamoClient.send(new QueryCommand(params));
+  const { items, lastEvaluatedKey } = await readPage(send, {
+    startKey: exclusiveStartKey,
+    limit,
+  });
 
-  const items = result.Items || [];
-  let lastEvaluatedKey: Item | null = null;
-
-  if (enabled) {
-    if (result.LastEvaluatedKey) {
-      const nextItem = await dynamoClient.send(
-        new QueryCommand({
-          ...params,
-          ExclusiveStartKey: result.LastEvaluatedKey,
-          Limit: 1,
-        })
-      );
-      lastEvaluatedKey = (nextItem.Items || []).length
-        ? result.LastEvaluatedKey
-        : null;
-    }
-  }
-
-  // `items.length < undefined` is false in JS, so no limit means no extra pages.
-  while (
-    result.LastEvaluatedKey &&
-    limit !== undefined &&
-    items.length < limit
-  ) {
-    params = {
-      ...params,
-      ExclusiveStartKey: result.LastEvaluatedKey,
-      Limit: limit - items.length,
-    };
-
-    result = await dynamoClient.send(new QueryCommand(params));
-
-    items.push(...(result.Items || []));
-  }
-
-  return { items, lastEvaluatedKey };
+  return { items, lastEvaluatedKey: lastEvaluatedKey ?? null };
 };
 
 export const createInvoice = async (

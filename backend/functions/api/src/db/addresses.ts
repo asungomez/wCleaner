@@ -20,6 +20,7 @@ import {
   customerPk,
   JOB_SK_PREFIX,
 } from "./keys";
+import { readAll } from "./paginate";
 
 const isValidFrequency = ({ value, unit }: { value: number; unit: string }) =>
   Number.isInteger(value) && value > 0 && ["weeks", "months"].includes(unit);
@@ -254,11 +255,9 @@ export const getCleaningAddressById = async (
 
 export const getCleaningAddresses = async (
   customerId: string
-): Promise<Item[]> => {
-  let items: Item[] = [];
-  let ExclusiveStartKey: Item | undefined;
-  do {
-    const result = await dynamoClient.send(
+): Promise<Item[]> =>
+  readAll((page) =>
+    dynamoClient.send(
       new ScanCommand({
         TableName: tableName(),
         ExpressionAttributeNames: {
@@ -273,15 +272,10 @@ export const getCleaningAddresses = async (
           ":sk": { S: ADDRESS_SK_PREFIX },
           ":status": { S: "active" },
         },
-        ExclusiveStartKey,
+        ...page,
       })
-    );
-
-    ExclusiveStartKey = result.LastEvaluatedKey;
-    items = [...items, ...result.Items!];
-  } while (ExclusiveStartKey);
-  return items;
-};
+    )
+  );
 
 export const getDueCleaningAddresses = async (
   start: number | undefined,
@@ -320,22 +314,9 @@ export const getDueCleaningAddresses = async (
     KeyConditionExpression: keyConditionExpression,
   };
 
-  let result = await dynamoClient.send(new QueryCommand(params));
-
-  const items = [...(result.Items || [])];
-
-  while (result.LastEvaluatedKey) {
-    result = await dynamoClient.send(
-      new QueryCommand({
-        ...params,
-        ExclusiveStartKey: result.LastEvaluatedKey,
-      })
-    );
-
-    items.push(...(result.Items || []));
-  }
-
-  return items;
+  return readAll((page) =>
+    dynamoClient.send(new QueryCommand({ ...params, ...page }))
+  );
 };
 
 // Start of the latest non-cancelled job at the address; pages until one is found.
@@ -446,12 +427,10 @@ export const updateDueDateForAddress = async (
 };
 
 const getFutureJobsFromAddress = async (addressId: string): Promise<Item[]> => {
-  let items: Item[] = [];
-  let ExclusiveStartKey: Item | undefined;
   const currentDate = `${+new Date()}`;
 
-  do {
-    const result = await dynamoClient.send(
+  return readAll((page) =>
+    dynamoClient.send(
       new ScanCommand({
         TableName: tableName(),
         ExpressionAttributeNames: {
@@ -466,13 +445,8 @@ const getFutureJobsFromAddress = async (addressId: string): Promise<Item[]> => {
         },
         FilterExpression:
           "#AID = :address_id AND begins_with(#SK, :sk) AND #S > :current_timestamp",
-        ExclusiveStartKey,
+        ...page,
       })
-    );
-
-    ExclusiveStartKey = result.LastEvaluatedKey;
-    items = [...items, ...(result.Items || [])];
-  } while (ExclusiveStartKey);
-
-  return items;
+    )
+  );
 };

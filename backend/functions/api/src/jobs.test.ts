@@ -178,7 +178,7 @@ describe("GET /jobs", () => {
       },
       Limit: 50,
     });
-    expect(queries[1]).toMatchObject({ ExclusiveStartKey: K1, Limit: 1 });
+    expect(queries[1]).toMatchObject({ ExclusiveStartKey: K1, Limit: 50 });
 
     dynamo.resetHistory();
     const second = await request(app).get(
@@ -189,6 +189,36 @@ describe("GET /jobs", () => {
     expect(
       dynamo.commandCalls(QueryCommand)[0].args[0].input.ExclusiveStartKey
     ).toEqual(K1);
+  });
+
+  it("reads every page without a limit when paginate=false", async () => {
+    const K1 = { PK: { S: "customer_c1" }, SK: { S: "job_j1" } };
+    const K2 = { PK: { S: "customer_c1" }, SK: { S: "job_j9" } };
+    dynamo.on(QueryCommand).callsFake((input) => {
+      const from = input.ExclusiveStartKey?.SK?.S;
+      if (!from) return { Items: [jobItem()], LastEvaluatedKey: K1 };
+      if (from === "job_j1") return { Items: [], LastEvaluatedKey: K2 };
+      return { Items: [jobItem({ id: "j2" })] };
+    });
+
+    const res = await request(app).get(
+      `/jobs?paginate=false&nextToken=${encode(K1)}`
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.jobs.map((j: { id: string }) => j.id)).toEqual([
+      "j1",
+      "j2",
+    ]);
+    expect(res.body.nextToken).toBe("");
+    expect(
+      dynamo
+        .commandCalls(QueryCommand)
+        .map((c) => [c.args[0].input.ExclusiveStartKey, c.args[0].input.Limit])
+    ).toEqual([
+      [undefined, undefined],
+      [K1, undefined],
+      [K2, undefined],
+    ]);
   });
 
   it("500s without a caller", async () => {

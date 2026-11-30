@@ -107,6 +107,104 @@ describe("GET /customers", () => {
     expect(pageScan!.args[0].input.ExclusiveStartKey).toEqual(K1);
   });
 
+  describe("with filtered (possibly empty) scan pages", () => {
+    const key = (n: number) => ({
+      PK: { S: `customer_k${n}` },
+      SK: { S: "profile" },
+      status: { S: "active" },
+    });
+    const customer = (id: string) =>
+      customerItem({ id, name: id, slug: id, email: `${id}@x.com` });
+    const json = (id: string) =>
+      customerJson({ id, name: id, slug: id, email: `${id}@x.com` });
+
+    // Each scan page by the key it starts from ("start" for none).
+    const scanPages = (
+      pages: Record<string, { items: string[]; next?: number }>
+    ) =>
+      dynamo.on(ScanCommand).callsFake((input) => {
+        if (input.Select === "COUNT") return { Count: 9 };
+        const from = input.ExclusiveStartKey?.PK?.S ?? "start";
+        const { items, next } = pages[from];
+        return {
+          Items: items.map(customer),
+          ...(next ? { LastEvaluatedKey: key(next) } : {}),
+        };
+      });
+    const pageScans = () =>
+      dynamo
+        .commandCalls(ScanCommand)
+        .map((c) => c.args[0].input)
+        .filter((i) => !i.Select)
+        .map((i) => [i.ExclusiveStartKey?.PK?.S, i.Limit]);
+
+    it("keeps scanning until the page is full, then finds a next page past empty ones", async () => {
+      scanPages({
+        start: { items: ["a"], next: 1 },
+        customer_k1: { items: [], next: 2 },
+        customer_k2: { items: ["b"], next: 3 },
+        customer_k3: { items: [], next: 4 },
+        customer_k4: { items: ["c"] },
+      });
+
+      const res = await request(app).get("/customers?limit=2");
+      expect(res.body).toEqual({
+        customers: [json("a"), json("b")],
+        nextToken: encode(key(3)),
+        totalCustomers: 9,
+      });
+      expect(pageScans()).toEqual([
+        [undefined, 2],
+        ["customer_k1", 1],
+        ["customer_k2", 1],
+        ["customer_k3", 2],
+        ["customer_k4", 2],
+      ]);
+    });
+
+    it("returns no token when every remaining page is empty", async () => {
+      scanPages({
+        start: { items: ["a", "b"], next: 1 },
+        customer_k1: { items: [], next: 2 },
+        customer_k2: { items: [] },
+      });
+
+      const res = await request(app).get("/customers?limit=2");
+      expect(res.body).toEqual({
+        customers: [json("a"), json("b")],
+        nextToken: "",
+        totalCustomers: 9,
+      });
+      expect(pageScans()).toEqual([
+        [undefined, 2],
+        ["customer_k1", 2],
+        ["customer_k2", 2],
+      ]);
+    });
+
+    it("reads every page without a limit when pagination is disabled", async () => {
+      scanPages({
+        start: { items: ["a"], next: 1 },
+        customer_k1: { items: [], next: 2 },
+        customer_k2: { items: ["b", "c"] },
+      });
+
+      const res = await request(app).get(
+        `/customers?paginationDisabled=true&limit=1&nextToken=${encode(key(1))}`
+      );
+      expect(res.body).toEqual({
+        customers: [json("a"), json("b"), json("c")],
+        nextToken: "",
+        totalCustomers: 9,
+      });
+      expect(pageScans()).toEqual([
+        [undefined, undefined],
+        ["customer_k1", undefined],
+        ["customer_k2", undefined],
+      ]);
+    });
+  });
+
   it("filters by search text and upper-cased outcodes", async () => {
     dynamo
       .on(ScanCommand)

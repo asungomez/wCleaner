@@ -1,8 +1,5 @@
 import { Router } from "express";
-import {
-  calculateTotalFromPaidJobs,
-  calculateTotalFromUnpaidJobs,
-} from "../db/billing";
+import { calculateTotalFromJobs } from "../db/billing";
 import { str } from "../http";
 import { mapJobTemporalFilters } from "../mappers";
 
@@ -45,8 +42,8 @@ billingRouter.get("/billing/summary", async function (req, res) {
   const filters = { start, end };
 
   const [totalPaidJobs, totalUnpaidJobs] = await Promise.all([
-    calculateTotalFromPaidJobs(filters),
-    calculateTotalFromUnpaidJobs(filters),
+    calculateTotalFromJobs({ ...filters, isPaid: true }),
+    calculateTotalFromJobs({ ...filters, isPaid: false }),
   ]);
 
   res.json({

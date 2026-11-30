@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import {
   addJobType,
   deleteJobType,
@@ -8,6 +8,20 @@ import {
 import { mapJobType, mapJobTypeFromRequestBody } from "../mappers";
 
 export const jobTypesRouter = Router();
+
+const VALIDATION_ERRORS = new Map<unknown, string>([
+  ["NAME_CANNOT_BE_EMPTY", "Name cannot be empty"],
+  ["COLOR_CANNOT_BE_EMPTY", "Color cannot be empty"],
+  ["NAME_ALREADY_EXISTS", "Name cannot be duplicated"],
+  ["COLOR_ALREADY_EXISTS", "Color cannot be duplicated"],
+]);
+
+// 400 for the db validation errors; anything else is rethrown.
+const sendJobTypeValidationError = (res: Response, error: unknown) => {
+  const message = VALIDATION_ERRORS.get(error);
+  if (!message) throw error;
+  res.status(400).json({ error: message });
+};
 
 jobTypesRouter.post("/job-type", async function (req, res) {
   const groups = req.authData?.groups;
@@ -21,25 +35,7 @@ jobTypesRouter.post("/job-type", async function (req, res) {
     const createJobType = await addJobType(jobType);
     res.json({ jobType: createJobType });
   } catch (error) {
-    if (error === "NAME_CANNOT_BE_EMPTY") {
-      res.status(400).json({
-        error: "Name cannot be empty",
-      });
-    } else if (error === "COLOR_CANNOT_BE_EMPTY") {
-      res.status(400).json({
-        error: "Color cannot be empty",
-      });
-    } else if (error === "NAME_ALREADY_EXISTS") {
-      res.status(400).json({
-        error: "Name cannot be duplicated",
-      });
-    } else if (error === "COLOR_ALREADY_EXISTS") {
-      res.status(400).json({
-        error: "Color cannot be duplicated",
-      });
-    } else {
-      throw error;
-    }
+    sendJobTypeValidationError(res, error);
   }
 });
 
@@ -66,25 +62,7 @@ jobTypesRouter.put("/job-type/:jobTypeId", async function (req, res) {
 
     res.json({ jobType: jobTypeUpdated });
   } catch (error) {
-    if (error === "NAME_CANNOT_BE_EMPTY") {
-      res.status(400).json({
-        error: "Name cannot be empty",
-      });
-    } else if (error === "COLOR_CANNOT_BE_EMPTY") {
-      res.status(400).json({
-        error: "Color cannot be empty",
-      });
-    } else if (error === "NAME_ALREADY_EXISTS") {
-      res.status(400).json({
-        error: "Name cannot be duplicated",
-      });
-    } else if (error === "COLOR_ALREADY_EXISTS") {
-      res.status(400).json({
-        error: "Color cannot be duplicated",
-      });
-    } else {
-      throw error;
-    }
+    sendJobTypeValidationError(res, error);
   }
 });
 

@@ -117,14 +117,19 @@ describe("GET /invoices", () => {
       SK: { S: "job_j1" },
       invoice_number: { N: "42" },
     };
+    // A full first page (PAGE_SIZE 50), so the page doesn't keep filling from K1.
+    const page1 = Array.from({ length: 50 }, (_v, i) =>
+      invoicedJob({ id: `p${i}`, number: 100 - i })
+    );
     dynamo
       .on(QueryCommand)
       .callsFake((input) =>
         input.ExclusiveStartKey
           ? { Items: [invoicedJob({ id: "j2", number: 41 })] }
-          : { Items: [invoicedJob()], LastEvaluatedKey: K1 }
+          : { Items: page1, LastEvaluatedKey: K1 }
       );
     const first = await request(app).get("/invoices");
+    expect(first.body.invoices).toHaveLength(50);
     expect(first.body.nextToken).toBe(encode(K1));
     dynamo.resetHistory();
     const second = await request(app).get(
@@ -161,6 +166,36 @@ describe("GET /customers/:customerId/invoices", () => {
       },
       Limit: 50,
     });
+  });
+
+  it("fills the page across queries and returns the key the page ended on", async () => {
+    const K1 = { PK: { S: "customer_c1" }, SK: { S: "job_j1" } };
+    const K2 = { PK: { S: "customer_c1" }, SK: { S: "job_j2" } };
+    dynamo.on(QueryCommand).callsFake((input) => {
+      const from = input.ExclusiveStartKey?.SK?.S;
+      if (!from) return { Items: [invoicedJob()], LastEvaluatedKey: K1 };
+      if (from === "job_j1")
+        return {
+          Items: [invoicedJob({ id: "j2", number: 43 })],
+          LastEvaluatedKey: K2,
+        };
+      return { Items: [invoicedJob({ id: "j3", number: 44 })] };
+    });
+
+    const res = await request(app).get("/customers/c1/invoices?limit=2");
+    expect(res.body).toEqual({
+      invoices: [invoiceJson(), invoiceJson({ id: "j2", number: 43 })],
+      nextToken: encode(K2),
+    });
+    expect(
+      dynamo
+        .commandCalls(QueryCommand)
+        .map((c) => [c.args[0].input.ExclusiveStartKey, c.args[0].input.Limit])
+    ).toEqual([
+      [undefined, 2],
+      [K1, 1],
+      [K2, 2],
+    ]);
   });
 
   it("403s for non-admins", async () => {
