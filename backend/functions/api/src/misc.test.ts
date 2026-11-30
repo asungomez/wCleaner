@@ -79,14 +79,6 @@ describe("GET /outcodes", () => {
   });
 });
 
-describe("POST /files", () => {
-  it("always 400s because no multipart parser is installed", async () => {
-    const res = await request(app).post("/files").send({ path: "a/b.png" });
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: "File is required" });
-  });
-});
-
 describe("PUT /customers/:customerId/files", () => {
   it("replaces the customer's fileUrls", async () => {
     seed(customerItem());

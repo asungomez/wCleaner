@@ -6,7 +6,6 @@ export const ADDRESS_SK_PREFIX = "address_";
 export const JOB_SK_PREFIX = "job_";
 export const JOB_TYPE_PK_PREFIX = "job_type_";
 export const JOB_TYPE_SK = "definition";
-export const FILE_SK = "meta";
 export const SETTINGS_PK = "settings";
 export const INVOICE_SETTINGS_SK = "invoice";
 export const INVOICE_ALLOCATOR_PK = "invoice_allocator";
@@ -20,7 +19,6 @@ export const addressSk = (addressId: string | undefined) =>
 export const jobSk = (jobId: string) => `${JOB_SK_PREFIX}${jobId}`;
 export const jobTypePk = (jobTypeId: string) =>
   `${JOB_TYPE_PK_PREFIX}${jobTypeId}`;
-export const filePk = (fileId: string) => `file_${fileId}`;
 export const freeNumberSk = (rawNumber: number) =>
   `${FREE_SK_PREFIX}${padInvoice(rawNumber)}`;
 
