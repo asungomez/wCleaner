@@ -7,6 +7,7 @@ import {
   UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
+import { BadRequestError } from "../errors";
 import type { Item, JobTypeInput } from "../types";
 import { dynamoClient, tableName } from "./client";
 import { JOB_TYPE_PK_PREFIX, JOB_TYPE_SK, jobTypePk } from "./keys";
@@ -14,19 +15,19 @@ import { readAll } from "./paginate";
 
 export const addJobType = async (jobType: JobTypeInput) => {
   if (!jobType.name?.length) {
-    throw "NAME_CANNOT_BE_EMPTY";
+    throw new BadRequestError("NAME_CANNOT_BE_EMPTY");
   }
   if (!jobType.color?.length) {
-    throw "COLOR_CANNOT_BE_EMPTY";
+    throw new BadRequestError("COLOR_CANNOT_BE_EMPTY");
   }
   const nameExisting = await queryJobTypeByName(jobType.name);
   if (nameExisting.length > 0) {
-    throw "NAME_ALREADY_EXISTS";
+    throw new BadRequestError("NAME_ALREADY_EXISTS");
   }
   const colorExisting = await queryJobTypeByColor(jobType.color);
 
   if (colorExisting.length > 0) {
-    throw "COLOR_ALREADY_EXISTS";
+    throw new BadRequestError("COLOR_ALREADY_EXISTS");
   }
 
   const id = randomUUID();
@@ -129,22 +130,22 @@ export const editJobType = async (
   updatedJobType: JobTypeInput
 ): Promise<JobTypeInput> => {
   if (!updatedJobType.name?.length) {
-    throw "NAME_CANNOT_BE_EMPTY";
+    throw new BadRequestError("NAME_CANNOT_BE_EMPTY");
   }
   if (!updatedJobType.color?.length) {
-    throw "COLOR_CANNOT_BE_EMPTY";
+    throw new BadRequestError("COLOR_CANNOT_BE_EMPTY");
   }
   const nameExisting = await queryJobTypeByName(updatedJobType.name);
   if (nameExisting.length > 0) {
     if (nameExisting[0].PK.S !== jobTypePk(jobTypeId)) {
-      throw "NAME_ALREADY_EXISTS";
+      throw new BadRequestError("NAME_ALREADY_EXISTS");
     }
   }
 
   const colorExisting = await queryJobTypeByColor(updatedJobType.color);
   if (colorExisting.length > 0) {
     if (colorExisting[0].PK.S !== jobTypePk(jobTypeId)) {
-      throw "COLOR_ALREADY_EXISTS";
+      throw new BadRequestError("COLOR_ALREADY_EXISTS");
     }
   }
 

@@ -6,6 +6,7 @@ import {
   type QueryCommandInput,
   type TransactWriteItem,
 } from "@aws-sdk/client-dynamodb";
+import { BadRequestError, NotFoundError } from "../errors";
 import { mapInvoice } from "../mappers";
 import type {
   CleaningAddress,
@@ -222,29 +223,29 @@ export const createInvoice = async (
   invoiceData: NewInvoice
 ) => {
   if (!customerId) {
-    throw "CUSTOMER_NOT_FOUND";
+    throw new NotFoundError("CUSTOMER_NOT_FOUND");
   }
 
   if (!jobId) {
-    throw "JOB_NOT_FOUND";
+    throw new NotFoundError("JOB_NOT_FOUND");
   }
 
   if (!invoiceData?.description) {
-    throw "MISSING_INVOICE_DESCRIPTION";
+    throw new BadRequestError("MISSING_INVOICE_DESCRIPTION");
   }
 
   if (!invoiceData?.addressId) {
-    throw "MISSING_INVOICE_ADDRESS";
+    throw new BadRequestError("MISSING_INVOICE_ADDRESS");
   }
 
   if (!invoiceData?.date) {
-    throw "MISSING_INVOICE_DATE";
+    throw new BadRequestError("MISSING_INVOICE_DATE");
   }
 
   const existing = await getInvoice(customerId, jobId);
 
   if (existing) {
-    throw "INVOICE_ALREADY_EXISTS";
+    throw new BadRequestError("INVOICE_ALREADY_EXISTS");
   }
 
   const {
@@ -333,7 +334,7 @@ export const editInvoiceContent = async (
   const existing = await getInvoice(customerId, jobId);
 
   if (!existing) {
-    throw "INVOICE_NOT_FOUND";
+    throw new NotFoundError("INVOICE_NOT_FOUND");
   }
 
   const updateExpr: string[] = [];
@@ -386,7 +387,7 @@ export const updateInvoicePaid = async (
   const existing = await getInvoice(customerId, jobId);
 
   if (!existing) {
-    throw "INVOICE_NOT_FOUND";
+    throw new NotFoundError("INVOICE_NOT_FOUND");
   }
 
   await dynamoClient.send(
@@ -416,7 +417,7 @@ export const deleteInvoice = async (
   const existing = await getInvoice(customerId, jobId);
 
   if (!existing) {
-    throw "INVOICE_NOT_FOUND";
+    throw new NotFoundError("INVOICE_NOT_FOUND");
   }
 
   const raw =

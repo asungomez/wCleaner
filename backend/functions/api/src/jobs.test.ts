@@ -221,11 +221,11 @@ describe("GET /jobs", () => {
     ]);
   });
 
-  it("500s without a caller", async () => {
-    // Current behaviour: no caller means no groups, and groups!.includes crashes instead of a 401.
+  it("401s without a caller", async () => {
     asAnonymous();
     const res = await request(app).get("/jobs");
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
   });
 });
 
@@ -350,13 +350,20 @@ describe("GET /customers/:customerId/jobs/:jobId", () => {
     expect(res.body).toEqual({ message: "The job doesn't exist" });
   });
 
-  it("never answers when anything else fails", async () => {
-    // Current behaviour: the catch swallows every error except JOB_NOT_FOUND, leaving the request hanging.
+  it("500s when anything else fails", async () => {
     asUser();
     seed(jobItem());
-    await expect(
-      request(app).get("/customers/c1/jobs/j1").timeout(300)
-    ).rejects.toThrow(/Timeout/);
+    const res = await request(app).get("/customers/c1/jobs/j1");
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: "Internal server error" });
+  });
+
+  it("401s without a caller", async () => {
+    asAnonymous();
+    seedJob();
+    const res = await request(app).get("/customers/c1/jobs/j1");
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
   });
 });
 
@@ -571,11 +578,10 @@ describe("POST /customers/:customerId/job", () => {
     });
   });
 
-  it("500s for an unknown customer", async () => {
-    // Current behaviour: addCustomerJob throws the string "CUSTOMER_NOT_FOUND" but the route checks error.message.
+  it("404s for an unknown customer", async () => {
     const res = await request(app).post("/customers/c1/job").send(body);
-    expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: "CUSTOMER_NOT_FOUND" });
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Customer not registered!" });
     expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(0);
   });
 });
@@ -731,10 +737,9 @@ describe("DELETE /customers/:customerId/job/:jobId", () => {
     ).toBe("REMOVE #DD");
   });
 
-  it("500s for an unknown job", async () => {
-    // Current behaviour: "JOB_NOT_FOUND" from getJob isn't handled, so it's a 500 rather than a 404.
+  it("404s for an unknown job", async () => {
     const res = await request(app).delete("/customers/c1/job/j1");
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "JOB_NOT_FOUND" });
     expect(dynamo.commandCalls(DeleteItemCommand)).toHaveLength(0);
   });

@@ -4,14 +4,57 @@ import {
   deleteCustomerNote,
   editCustomerNote,
 } from "../db/notes";
-import { hasMessage } from "../http";
+import { withMessages } from "../errors";
 
 export const notesRouter = Router();
 
 notesRouter.post("/customers/:customerId/note", async function (req, res) {
-  try {
+  const customerId = req.params.customerId;
+  const { title, content, isFavourite = false } = req.body;
+
+  if (!title) {
+    res.status(400).json({ error: "Title cannot be empty" });
+    return;
+  }
+
+  if (!content) {
+    res.status(400).json({ error: "Content cannot be empty" });
+    return;
+  }
+
+  const author = req.authData?.userInfo?.name;
+  const timestamp = Date.now();
+
+  const note = {
+    title,
+    content,
+    author,
+    timestamp,
+    isFavourite,
+  };
+
+  const createdNote = await addCustomerNote(customerId, note).catch(
+    withMessages({ CUSTOMER_NOT_FOUND: "The customer does not exist" })
+  );
+
+  res.json({
+    note: {
+      ...createdNote,
+      customerId,
+    },
+  });
+});
+
+notesRouter.put(
+  "/customers/:customerId/note/:noteId",
+  async function (req, res) {
     const customerId = req.params.customerId;
+    const noteId = req.params.noteId;
     const { title, content, isFavourite = false } = req.body;
+    const updatedBy =
+      req.authData?.userInfo?.name ??
+      req.authData?.userInfo?.email ??
+      req.authData?.userInfo?.userSub;
 
     if (!title) {
       res.status(400).json({ error: "Title cannot be empty" });
@@ -23,102 +66,26 @@ notesRouter.post("/customers/:customerId/note", async function (req, res) {
       return;
     }
 
-    const author = req.authData?.userInfo?.name;
-    const timestamp = Date.now();
-
     const note = {
       title,
       content,
-      author,
-      timestamp,
       isFavourite,
+      updatedBy,
     };
 
-    let createdNote = null;
-    try {
-      createdNote = await addCustomerNote(customerId, note);
-    } catch (e) {
-      if (hasMessage(e, "CUSTOMER_NOT_FOUND")) {
-        res.status(404).json({ error: "The customer does not exist" });
-        return;
-      }
-      throw e;
-    }
+    const updatedNote = await editCustomerNote(customerId, noteId, note).catch(
+      withMessages({
+        CUSTOMER_NOT_FOUND: "The customer does not exist",
+        NOTE_NOT_FOUND: "The note does not exist",
+      })
+    );
 
     res.json({
       note: {
-        ...createdNote,
+        ...updatedNote,
         customerId,
       },
     });
-  } catch (error) {
-    if (hasMessage(error, "CUSTOMER_NOT_FOUND")) {
-      res.status(404).json({ error: "Customer not found" });
-      return;
-    }
-
-    throw error;
-  }
-});
-
-notesRouter.put(
-  "/customers/:customerId/note/:noteId",
-  async function (req, res) {
-    try {
-      const customerId = req.params.customerId;
-      const noteId = req.params.noteId;
-      const { title, content, isFavourite = false } = req.body;
-      const updatedBy =
-        req.authData?.userInfo?.name ??
-        req.authData?.userInfo?.email ??
-        req.authData?.userInfo?.userSub;
-
-      if (!title) {
-        res.status(400).json({ error: "Title cannot be empty" });
-        return;
-      }
-
-      if (!content) {
-        res.status(400).json({ error: "Content cannot be empty" });
-        return;
-      }
-
-      const note = {
-        title,
-        content,
-        isFavourite,
-        updatedBy,
-      };
-
-      let updatedNote = null;
-      try {
-        updatedNote = await editCustomerNote(customerId, noteId, note);
-      } catch (e) {
-        if (hasMessage(e, "CUSTOMER_NOT_FOUND")) {
-          res.status(404).json({ error: "The customer does not exist" });
-          return;
-        }
-        if (hasMessage(e, "NOTE_NOT_FOUND")) {
-          res.status(404).json({ error: "The note does not exist" });
-          return;
-        }
-        throw e;
-      }
-
-      res.json({
-        note: {
-          ...updatedNote,
-          customerId,
-        },
-      });
-    } catch (error) {
-      if (hasMessage(error, "CUSTOMER_NOT_FOUND")) {
-        res.status(404).json({ error: "Customer not found" });
-        return;
-      }
-
-      throw error;
-    }
   }
 );
 

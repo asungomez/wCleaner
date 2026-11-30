@@ -1,8 +1,15 @@
+import type { Request } from "express";
+import { ForbiddenError, UnauthorizedError } from "./errors";
+
 export const str = (value: unknown) =>
   typeof value === "string" ? value : undefined;
 
-export const hasMessage = (error: unknown, message: string) =>
-  typeof error === "object" &&
-  error !== null &&
-  "message" in error &&
-  error.message === message;
+export const requireCaller = (req: Request) => {
+  const userSub = req.authData?.userSub;
+  if (!userSub) throw new UnauthorizedError();
+  return { userSub, isAdmin: !!req.authData?.groups?.includes("Admin") };
+};
+
+export const requireAdmin = (req: Request, message: string) => {
+  if (!requireCaller(req).isAdmin) throw new ForbiddenError(message);
+};

@@ -7,8 +7,15 @@ import {
   type QueryCommandInput,
 } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
+import {
+  ApiError,
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+} from "../errors";
 import type {
   CleaningAddressChanges,
+  Frequency,
   Item,
   NewCleaningAddress,
 } from "../types";
@@ -22,27 +29,43 @@ import {
 } from "./keys";
 import { readAll } from "./paginate";
 
-const isValidFrequency = ({ value, unit }: { value: number; unit: string }) =>
+const isValidFrequency = ({ value, unit }: Frequency) =>
   Number.isInteger(value) && value > 0 && ["weeks", "months"].includes(unit);
+
+const validateFrequency = (frequency: Frequency | undefined) => {
+  if (frequency && !isValidFrequency(frequency)) {
+    // 422: the front-end tells this case apart by status.
+    throw new ApiError(422, "INVALID_CLEANING_FREQUENCY");
+  }
+};
+
+const outcodeOf = (postcode: string) => {
+  const postcodeParts = postcode.split(/\s/g);
+  if (postcodeParts.filter((part) => !!part).length !== 2) {
+    throw new BadRequestError("INVALID_POSTCODE");
+  }
+  return postcodeParts[0];
+};
+
+// Checks what can be checked without the table, so callers can validate before writing.
+export const validateNewAddress = (customerAddress: NewCleaningAddress) => {
+  if (
+    !customerAddress.name ||
+    !customerAddress.address ||
+    !customerAddress.postcode
+  ) {
+    throw new BadRequestError("INVALID_ADDRESS");
+  }
+  validateFrequency(customerAddress.frequency);
+  return outcodeOf(customerAddress.postcode);
+};
 
 export const editAddress = async (
   customerId: string,
   customerAddress: CleaningAddressChanges
 ): Promise<CleaningAddressChanges> => {
-  const postcodeParts = customerAddress.postcode.split(/\s/g);
-
-  if (postcodeParts.filter((part) => !!part).length !== 2) {
-    throw "INVALID_POSTCODE";
-  }
-
-  if (
-    customerAddress.frequency &&
-    !isValidFrequency(customerAddress.frequency)
-  ) {
-    throw new Error("INVALID_CLEANING_FREQUENCY");
-  }
-
-  const outcode = postcodeParts[0];
+  const outcode = outcodeOf(customerAddress.postcode);
+  validateFrequency(customerAddress.frequency);
 
   const expressionAttributeValues: Item = {
     ":name": { S: customerAddress.name },
@@ -98,13 +121,24 @@ export const deleteAddress = async (
 ): Promise<void> => {
   const addresses = await getCleaningAddresses(customerId);
   if (addresses.length === 1) {
-    throw "Deleting last address";
+    throw new BadRequestError("DELETING_LAST_ADDRESS");
   }
+  await assertNoPendingJobs(addressId);
+  await softDeleteAddress(customerId, addressId);
+};
+
+export const assertNoPendingJobs = async (addressId: string) => {
   const futureJobs = await getFutureJobsFromAddress(addressId);
   if (futureJobs.length) {
-    throw "There are pending jobs";
+    throw new BadRequestError("ADDRESS_HAS_PENDING_JOBS");
   }
+};
 
+// No guards: deleteCustomer removes every address, including the last one.
+export const softDeleteAddress = async (
+  customerId: string,
+  addressId: string
+): Promise<void> => {
   await dynamoClient.send(
     new UpdateItemCommand({
       TableName: tableName(),
@@ -129,16 +163,10 @@ export const addCustomerAddress = async (
   customerAddress: NewCleaningAddress
 ) => {
   if (!customerId) {
-    throw new Error("CUSTOMER_NOT_FOUND");
+    throw new NotFoundError("CUSTOMER_NOT_FOUND");
   }
 
-  if (
-    !customerAddress.name ||
-    !customerAddress.address ||
-    !customerAddress.postcode
-  ) {
-    throw new Error("INVALID_ADDRESS");
-  }
+  const outcode = validateNewAddress(customerAddress);
 
   const addressWithSameName = await findAddressesByName(
     customerId,
@@ -146,25 +174,10 @@ export const addCustomerAddress = async (
   );
 
   if (addressWithSameName?.length) {
-    throw new Error("DUPLICATED_ADDRESS_NAME");
-  }
-
-  if (
-    customerAddress.frequency &&
-    !isValidFrequency(customerAddress.frequency)
-  ) {
-    throw new Error("INVALID_CLEANING_FREQUENCY");
+    throw new ConflictError("DUPLICATED_ADDRESS_NAME");
   }
 
   const customerAddressId = randomUUID();
-
-  const postcodeParts = customerAddress.postcode.split(/\s/g);
-
-  if (postcodeParts.filter((part) => !!part).length !== 2) {
-    throw "INVALID_POSTCODE";
-  }
-
-  const outcode = postcodeParts[0];
 
   const item: Item = {
     PK: { S: customerPk(customerId) },

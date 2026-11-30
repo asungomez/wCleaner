@@ -179,13 +179,12 @@ describe("PUT /job-type/:jobTypeId", () => {
     expect(res.body).toEqual({ error: "Name cannot be duplicated" });
   });
 
-  it("500s for non-admins", async () => {
-    // Current behaviour: the route throws "User unauthorized" and nothing maps it to 401/403.
+  it("403s for non-admins", async () => {
     asUser();
     const res = await request(app)
       .put("/job-type/t1")
       .send({ name: "a", color: "b" });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(403);
     expect(res.body).toEqual({ error: "User unauthorized" });
     expect(dynamo.commandCalls(UpdateItemCommand)).toHaveLength(0);
   });
@@ -228,11 +227,10 @@ describe("DELETE /job-type/:jobTypeId", () => {
     ]);
   });
 
-  it("500s for non-admins", async () => {
-    // Current behaviour: the route throws "User unauthorized" and nothing maps it to 401/403.
+  it("403s for non-admins", async () => {
     asUser();
     const res = await request(app).delete("/job-type/t1");
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(403);
     expect(res.body).toEqual({ error: "User unauthorized" });
     expect(dynamo.commandCalls(DeleteItemCommand)).toHaveLength(0);
   });

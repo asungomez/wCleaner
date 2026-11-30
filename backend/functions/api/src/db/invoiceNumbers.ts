@@ -1,4 +1,5 @@
 import { GetItemCommand, QueryCommand } from "@aws-sdk/client-dynamodb";
+import { BadRequestError } from "../errors";
 import type { Item, NextInvoiceNumber } from "../types";
 import { dynamoClient, tableName } from "./client";
 import {
@@ -124,7 +125,7 @@ export const getNextInvoiceNumber = async (
     firstInvoiceNumber === null ||
     firstInvoiceNumber === ""
   ) {
-    throw "FIRST_INVOICE_NUMBER_REQUIRED";
+    throw new BadRequestError("FIRST_INVOICE_NUMBER_REQUIRED");
   }
 
   const parsedFirstInvoiceNumber = Number(firstInvoiceNumber);
@@ -133,7 +134,7 @@ export const getNextInvoiceNumber = async (
     !Number.isSafeInteger(parsedFirstInvoiceNumber) ||
     parsedFirstInvoiceNumber < 1
   ) {
-    throw "INVALID_FIRST_INVOICE_NUMBER";
+    throw new BadRequestError("INVALID_FIRST_INVOICE_NUMBER");
   }
 
   const numberAlreadyInUse = await isInvoiceNumberInUse(
@@ -141,7 +142,7 @@ export const getNextInvoiceNumber = async (
   );
 
   if (numberAlreadyInUse) {
-    throw "INVOICE_NUMBER_IN_USE";
+    throw new BadRequestError("INVOICE_NUMBER_IN_USE");
   }
 
   return {

@@ -7,7 +7,7 @@ import {
   getDueCleaningAddresses,
 } from "../db/addresses";
 import { getCustomersByIds } from "../db/customers";
-import { hasMessage } from "../http";
+import { withMessages } from "../errors";
 import { mapCleaningAddress } from "../mappers";
 
 export const addressesRouter = Router();
@@ -15,77 +15,51 @@ export const addressesRouter = Router();
 addressesRouter.post(
   "/customers/:customerId/address",
   async function (req, res) {
-    try {
-      const customerId = req.params.customerId;
-      const { name, address, postcode } = req.body;
+    const customerId = req.params.customerId;
+    const { name, address, postcode } = req.body;
 
-      if (!name) {
-        res.status(400).json({ error: "Name cannot be empty" });
-        return;
-      }
-
-      if (!address) {
-        res.status(400).json({ error: "Address cannot be empty" });
-        return;
-      }
-
-      if (!postcode) {
-        res.status(400).json({ error: "postcode cannot be empty" });
-        return;
-      }
-
-      let createdCustomerAddress = null;
-      try {
-        const customerAddress = { name, address, postcode };
-
-        createdCustomerAddress = await addCustomerAddress(
-          customerId,
-          customerAddress
-        );
-      } catch (e) {
-        if (hasMessage(e, "CUSTOMER_NOT_FOUND")) {
-          res.status(404).json({ error: "The customer does not exist" });
-          return;
-        }
-        throw e;
-      }
-
-      res.json({
-        customerAddress: {
-          ...createdCustomerAddress,
-          customerId,
-        },
-      });
-    } catch (error) {
-      if (hasMessage(error, "CUSTOMER_NOT_FOUND")) {
-        res.status(404).json({ error: "Customer not found" });
-        return;
-      }
-
-      throw error;
+    if (!name) {
+      res.status(400).json({ error: "Name cannot be empty" });
+      return;
     }
+
+    if (!address) {
+      res.status(400).json({ error: "Address cannot be empty" });
+      return;
+    }
+
+    if (!postcode) {
+      res.status(400).json({ error: "postcode cannot be empty" });
+      return;
+    }
+
+    const createdCustomerAddress = await addCustomerAddress(customerId, {
+      name,
+      address,
+      postcode,
+    });
+
+    res.json({
+      customerAddress: {
+        ...createdCustomerAddress,
+        customerId,
+      },
+    });
   }
 );
 
 addressesRouter.delete(
   "/customers/:customerId/address/:addressId",
   async function (req, res) {
-    try {
-      const customerId = req.params.customerId;
-      const addressId = req.params.addressId;
-      await deleteAddress(customerId, addressId);
-      res.json({ message: "Address deleted" });
-    } catch (e) {
-      if (e === "Deleting last address") {
-        res.status(400).json({ error: "The last address cannot be deleted" });
-        return;
-      }
-      if (e === "There are pending jobs") {
-        res.status(400).json({ error: "This address has pending jobs" });
-        return;
-      }
-      throw e;
-    }
+    const customerId = req.params.customerId;
+    const addressId = req.params.addressId;
+    await deleteAddress(customerId, addressId).catch(
+      withMessages({
+        DELETING_LAST_ADDRESS: "The last address cannot be deleted",
+        ADDRESS_HAS_PENDING_JOBS: "This address has pending jobs",
+      })
+    );
+    res.json({ message: "Address deleted" });
   }
 );
 

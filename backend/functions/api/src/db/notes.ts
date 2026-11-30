@@ -1,5 +1,6 @@
 import { GetItemCommand, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
+import { NotFoundError } from "../errors";
 import { mapCustomer } from "../mappers";
 import type { Item, NewNote, NoteChanges } from "../types";
 import { dynamoClient, tableName } from "./client";
@@ -9,7 +10,7 @@ import { customerPk, PROFILE_SK } from "./keys";
 export const addCustomerNote = async (customerId: string, note: NewNote) => {
   const customer = await getCustomerById(customerId);
   if (!customer) {
-    throw new Error("CUSTOMER_NOT_FOUND");
+    throw new NotFoundError("CUSTOMER_NOT_FOUND");
   }
 
   if (!note.title || !note.content || !note.author || !note.timestamp) {
@@ -61,16 +62,20 @@ export const editCustomerNote = async (
   noteId: string,
   note: NoteChanges
 ) => {
-  const customer = mapCustomer((await getCustomerById(customerId))!);
+  const customerItem = await getCustomerById(customerId);
+  if (!customerItem) {
+    throw new NotFoundError("CUSTOMER_NOT_FOUND");
+  }
+  const customer = mapCustomer(customerItem);
 
   if (!customer.notes?.length) {
-    throw new Error("NOTE_NOT_FOUND");
+    throw new NotFoundError("NOTE_NOT_FOUND");
   }
 
   const index = customer.notes.findIndex((n) => n.id === noteId);
 
   if (index === -1) {
-    throw new Error("NOTE_NOT_FOUND");
+    throw new NotFoundError("NOTE_NOT_FOUND");
   }
 
   const existingNote = customer.notes[index];
@@ -128,7 +133,7 @@ export const deleteCustomerNote = async (
   );
 
   if (!result.Item || !result.Item.notes || !result.Item.notes.L) {
-    throw "NOTE_NOT_FOUND";
+    throw new NotFoundError("NOTE_NOT_FOUND");
   }
 
   const notes = result.Item.notes.L;
@@ -136,7 +141,7 @@ export const deleteCustomerNote = async (
   const indexToRemove = notes.findIndex((n) => n.M?.id?.S === noteId);
 
   if (indexToRemove === -1) {
-    throw "NOTE_NOT_FOUND";
+    throw new NotFoundError("NOTE_NOT_FOUND");
   }
 
   await dynamoClient.send(

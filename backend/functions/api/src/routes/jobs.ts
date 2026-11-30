@@ -14,7 +14,13 @@ import {
   updateJobStatus,
 } from "../db/jobs";
 import { getJobType } from "../db/jobTypes";
-import { hasMessage, str } from "../http";
+import {
+  ForbiddenError,
+  isApiError,
+  UnauthorizedError,
+  withMessages,
+} from "../errors";
+import { requireCaller, str } from "../http";
 import {
   mapCustomerJobs,
   mapJob,
@@ -34,9 +40,7 @@ jobsRouter.get("/jobs", async function (req, res) {
   const { start, end } = mapJobTemporalFilters(startParameter, endParameter);
   const order = str(req.query.order);
   const exclusiveStartKey = parseToken(nextToken);
-  const userSub = req.authData?.userSub;
-  const groups = req.authData?.groups;
-  const isAdmin = groups!.includes("Admin");
+  const { userSub, isAdmin } = requireCaller(req);
   const { items: jobsFromDB, lastEvaluatedKey } = await getJobs(
     {
       start,
@@ -74,25 +78,8 @@ jobsRouter.get("/jobs", async function (req, res) {
 });
 
 jobsRouter.get("/jobs/overdue", async function (req, res) {
-  if (!req.authData?.userSub) {
-    res.status(401).json({
-      error: "Unauthorized",
-    });
-    return;
-  }
+  const { userSub, isAdmin } = requireCaller(req);
   try {
-    const groups = req.authData?.groups || [];
-    const userSub = req.authData?.userSub;
-
-    const isAdmin = groups.includes("Admin");
-
-    if (!isAdmin && !userSub) {
-      res.status(401).json({
-        error: "User unauthorized",
-      });
-      return;
-    }
-
     const jobsFromDB = await getOverdueJobs(isAdmin ? undefined : userSub);
 
     const jobs = jobsFromDB.map(mapJob);
@@ -120,17 +107,15 @@ jobsRouter.get("/jobs/overdue", async function (req, res) {
 jobsRouter.get("/customers/:customerId/jobs/:jobId", async function (req, res) {
   const customerId = req.params.customerId;
   const jobId = req.params.jobId;
+  const { userSub, isAdmin } = requireCaller(req);
   try {
     const jobFromDb = await getJob(customerId, jobId);
     const mappedJob = mapJob(jobFromDb);
-    const groups = req.authData?.groups;
-    const isAdmin = groups!.includes("Admin");
     let job;
     if (isAdmin) {
       const assignedTo = await getJobUsers([jobFromDb]);
       job = { ...mappedJob, assignedTo: assignedTo[String(mappedJob.id)] };
     } else {
-      const userSub = req.authData?.userSub;
       const assignedTo = jobFromDb.assigned_to?.S;
       if (assignedTo !== userSub) {
         res.status(401).json({ message: "User not allowed to visit this job" });
@@ -163,9 +148,9 @@ jobsRouter.get("/customers/:customerId/jobs/:jobId", async function (req, res) {
       },
     });
   } catch (e) {
-    if (e === "JOB_NOT_FOUND") {
-      res.status(404).json({ message: "The job doesn't exist" });
-    }
+    // Kept here: this route answers `{ message }` rather than `{ error }`.
+    if (!isApiError(e, "JOB_NOT_FOUND")) throw e;
+    res.status(404).json({ message: "The job doesn't exist" });
   }
 });
 
@@ -183,10 +168,8 @@ jobsRouter.get("/customers/:customerId/jobs", async function (req, res) {
   const jobTypeIdParameter = str(req.query.jobTypeId);
   const addressIdParameter = str(req.query.addressId);
   const { start, end } = mapJobTemporalFilters(startParameter, endParameter);
-  const userSub = req.authData?.userSub;
-  const groups = req.authData?.groups;
+  const { userSub, isAdmin } = requireCaller(req);
   const order = str(req.query.order);
-  const isAdmin = groups!.includes("Admin");
 
   const minPrice =
     minPriceParameter !== undefined ? Number(minPriceParameter) : undefined;
@@ -226,85 +209,57 @@ jobsRouter.get("/customers/:customerId/jobs", async function (req, res) {
     };
   });
 
-  try {
-    res.json({
-      jobs: enrichedJobs,
-      nextToken: responseToken,
-    });
-  } catch (e) {
-    if (hasMessage(e, "Customer not found")) {
-      res.status(404).json({ error: "Customer not found" });
-      return;
-    }
-    throw e;
-  }
+  res.json({
+    jobs: enrichedJobs,
+    nextToken: responseToken,
+  });
 });
 
 jobsRouter.post("/customers/:customerId/job", async function (req, res) {
-  try {
-    const customerId = req.params.customerId;
-    const job = mapJobFromRequestBody(req.body);
-    const userSub = req.authData?.userSub;
-    const email = req.authData?.userInfo?.email;
-    const name = req.authData?.userInfo?.name;
-    const color = req.authData?.userInfo?.color;
-    const groups = req.authData?.groups;
-    const isAdmin = groups?.includes("Admin");
+  const customerId = req.params.customerId;
+  const job = mapJobFromRequestBody(req.body);
+  const userSub = req.authData?.userSub;
+  const email = req.authData?.userInfo?.email;
+  const name = req.authData?.userInfo?.name;
+  const color = req.authData?.userInfo?.color;
+  const groups = req.authData?.groups;
+  const isAdmin = groups?.includes("Admin");
 
-    let assignedTo = userSub;
-    if (isAdmin && job?.assignedTo) {
-      assignedTo = job.assignedTo;
-    }
-    const createdJob = await addCustomerJob(customerId, job, assignedTo);
-    await updateDueDateForAddress(customerId, job.addressId);
-
-    res.json({
-      job: {
-        ...createdJob,
-        customerId,
-        assignedTo: {
-          sub: assignedTo,
-          email,
-          name,
-          color,
-        },
-      },
-    });
-  } catch (error) {
-    if (hasMessage(error, "CUSTOMER_NOT_FOUND")) {
-      res.status(404).json({
-        error: "Customer not registered!",
-      });
-    } else {
-      throw error;
-    }
+  let assignedTo = userSub;
+  if (isAdmin && job?.assignedTo) {
+    assignedTo = job.assignedTo;
   }
+  const createdJob = await addCustomerJob(customerId, job, assignedTo).catch(
+    withMessages({ CUSTOMER_NOT_FOUND: "Customer not registered!" })
+  );
+  await updateDueDateForAddress(customerId, job.addressId);
+
+  res.json({
+    job: {
+      ...createdJob,
+      customerId,
+      assignedTo: {
+        sub: assignedTo,
+        email,
+        name,
+        color,
+      },
+    },
+  });
 });
 
 jobsRouter.put("/customers/:customerId/jobs/:jobId", async function (req, res) {
-  const groups = req.authData?.groups;
-  const isAdmin = groups!.includes("Admin");
-  if (!isAdmin) {
-    res.status(401).json({ error: "User unauthorized" });
-    return;
+  // 401 rather than 403: the front-end checks for it.
+  if (!requireCaller(req).isAdmin) {
+    throw new UnauthorizedError("User unauthorized");
   }
 
-  try {
-    const { customerId, jobId } = req.params;
-    const updatedJob = mapJobFromRequestBody(req.body);
-    const jobUpdated = await editJobFromCustomer(customerId, jobId, updatedJob);
-    await updateDueDateForAddress(customerId, jobUpdated.addressId);
+  const { customerId, jobId } = req.params;
+  const updatedJob = mapJobFromRequestBody(req.body);
+  const jobUpdated = await editJobFromCustomer(customerId, jobId, updatedJob);
+  await updateDueDateForAddress(customerId, jobUpdated.addressId);
 
-    res.json({ job: { ...jobUpdated, assignedTo: undefined, id: jobId } });
-  } catch (error) {
-    if (hasMessage(error, "CUSTOMER_NOT_FOUND")) {
-      res.status(404).json({
-        error: "Customer not registered!",
-      });
-    } else {
-      throw error;
-    }
-  }
+  res.json({ job: { ...jobUpdated, assignedTo: undefined, id: jobId } });
 });
 
 jobsRouter.put(
@@ -318,63 +273,37 @@ jobsRouter.put(
       return;
     }
 
-    try {
-      const groups = req.authData?.groups || [];
-      const userSub = req.authData?.userSub;
-      const isAdmin = groups.includes("Admin");
+    const { userSub, isAdmin } = requireCaller(req);
+    const jobNotFound = withMessages({ JOB_NOT_FOUND: "Job not found" });
 
-      const jobFromDb = await getJob(customerId, jobId);
-      const assignedTo = jobFromDb?.assigned_to?.S;
+    const jobFromDb = await getJob(customerId, jobId).catch(jobNotFound);
 
-      if (!jobFromDb) {
-        res.status(404).json({ error: "Job not found" });
-        return;
-      }
-
-      if (!isAdmin && assignedTo !== userSub) {
-        res.status(403).json({ error: "User unauthorized" });
-        return;
-      }
-
-      if (status === "cancelled") {
-        res.status(400).json({
-          error: "Status 'cancelled' cannot be updated via this endpoint",
-        });
-        return;
-      }
-
-      await updateJobStatus(customerId, jobId, status);
-      await updateDueDateForAddress(customerId, jobFromDb.address_id.S);
-
-      res.json({ status });
-    } catch (error) {
-      if (error === "JOB_NOT_FOUND") {
-        res.status(404).json({ error: "Job not found" });
-        return;
-      }
-      throw error;
+    if (!isAdmin && jobFromDb.assigned_to?.S !== userSub) {
+      throw new ForbiddenError("User unauthorized");
     }
+
+    if (status === "cancelled") {
+      res.status(400).json({
+        error: "Status 'cancelled' cannot be updated via this endpoint",
+      });
+      return;
+    }
+
+    await updateJobStatus(customerId, jobId, status).catch(jobNotFound);
+    await updateDueDateForAddress(customerId, jobFromDb.address_id.S);
+
+    res.json({ status });
   }
 );
 
 jobsRouter.delete(
   "/customers/:customerId/job/:jobId",
   async function (req, res) {
-    try {
-      const customerId = req.params.customerId;
-      const jobId = req.params.jobId;
-      const jobFromDb = await getJob(customerId, jobId);
-      await deleteJobFromCustomer(customerId, jobId);
-      await updateDueDateForAddress(customerId, jobFromDb.address_id.S);
-      res.json({ message: "Job Deleted" });
-    } catch (error) {
-      if (hasMessage(error, "CUSTOMER_NOT_FOUND")) {
-        res.status(404).json({
-          error: "Customer not registered!",
-        });
-      } else {
-        throw error;
-      }
-    }
+    const customerId = req.params.customerId;
+    const jobId = req.params.jobId;
+    const jobFromDb = await getJob(customerId, jobId);
+    await deleteJobFromCustomer(customerId, jobId);
+    await updateDueDateForAddress(customerId, jobFromDb.address_id.S);
+    res.json({ message: "Job Deleted" });
   }
 );

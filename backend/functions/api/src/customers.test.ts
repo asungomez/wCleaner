@@ -424,26 +424,41 @@ describe("POST /customers", () => {
     expect(res.body).toEqual({ error: "Invalid cleaning frequency" });
   });
 
-  it("500s on an invalid postcode", async () => {
-    // Current behaviour: "INVALID_POSTCODE" isn't handled by the route, so it reaches the error handler.
+  it("400s on an invalid postcode", async () => {
     const res = await request(app)
       .post("/customers")
       .send({ ...body, postcode: "SW1A1AA" });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: "INVALID_POSTCODE" });
+    expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(0);
   });
 
-  it("500s on an incomplete cleaning address, after creating the profile", async () => {
-    // Current behaviour: addCustomerAddress throws Error("INVALID_ADDRESS") but the route compares against the string.
+  it("400s on an incomplete cleaning address, before writing anything", async () => {
     const res = await request(app)
       .post("/customers")
       .send({
         ...body,
         cleaningAddresses: [{ name: "Home", address: "2 Low Rd" }],
       });
-    expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: "INVALID_ADDRESS" });
-    expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(1);
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: "One of the cleaning addresses is invalid",
+    });
+    expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(0);
+  });
+
+  it("400s on an invalid cleaning address postcode, before writing anything", async () => {
+    const res = await request(app)
+      .post("/customers")
+      .send({
+        ...body,
+        cleaningAddresses: [
+          { ...body.cleaningAddresses[0], postcode: "E16AN" },
+        ],
+      });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "INVALID_POSTCODE" });
+    expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(0);
   });
 });
 
@@ -616,12 +631,13 @@ describe("PUT /customers/:id", () => {
     expect(res.body).toEqual({ error: "Address name already exists" });
   });
 
-  it("500s without cleaningAddresses, after updating the profile", async () => {
-    // Current behaviour: cleaningAddresses is required; its absence crashes on .filter.
+  it("updates only the profile without cleaningAddresses", async () => {
     seed(customerItem());
     const res = await request(app).put("/customers/c1").send({ name: "X" });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(200);
+    expect(res.body.customer.cleaningAddresses).toEqual([]);
     expect(dynamo.commandCalls(UpdateItemCommand)).toHaveLength(1);
+    expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(0);
   });
 });
 
@@ -696,15 +712,24 @@ describe("DELETE /customers/:id", () => {
     const res = await request(app).delete("/customers/c1");
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: "This customer has pending jobs" });
+    expect(dynamo.commandCalls(UpdateItemCommand)).toHaveLength(0);
   });
 
-  it("500s for a customer with a single address, after deleting the profile", async () => {
-    // Current behaviour: deleteAddress refuses the last address and the route doesn't handle "Deleting last address".
-    dynamo.on(ScanCommand).resolves({ Items: [addressItem()] });
+  it("deletes a customer with a single address, address included", async () => {
+    dynamo
+      .on(ScanCommand)
+      .callsFake((input) =>
+        isFutureJobs(input.FilterExpression)
+          ? { Items: [] }
+          : { Items: [addressItem()] }
+      );
     const res = await request(app).delete("/customers/c1");
-    expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: "Deleting last address" });
-    expect(dynamo.commandCalls(UpdateItemCommand)).toHaveLength(1);
+    expect(res.status).toBe(200);
+    expect(
+      dynamo
+        .commandCalls(UpdateItemCommand)
+        .map((c) => c.args[0].input.Key?.SK.S)
+    ).toEqual(["profile", "address_a1"]);
   });
 
   it("is allowed for non-admins", async () => {

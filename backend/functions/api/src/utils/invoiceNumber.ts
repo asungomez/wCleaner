@@ -1,3 +1,5 @@
+import { BadRequestError } from "../errors";
+
 export const INVOICE_PREFIX = "CWC";
 export const INVOICE_DIGITS = 5;
 
@@ -15,7 +17,7 @@ export const padInvoice = (value: unknown): string => {
   const num = Number(value);
 
   if (!Number.isFinite(num) || num < 0) {
-    throw "INVALID_INVOICE_NUMBER";
+    throw new BadRequestError("INVALID_INVOICE_NUMBER");
   }
 
   return String(num).padStart(INVOICE_DIGITS, "0");
@@ -24,18 +26,18 @@ export const padInvoice = (value: unknown): string => {
 // Accepts a raw number or a formatted string ("CWC00015" -> 15).
 export const parseInvoiceNumber = (input: unknown): number => {
   if (input === undefined || input === null) {
-    throw "INVALID_INVOICE_NUMBER";
+    throw new BadRequestError("INVALID_INVOICE_NUMBER");
   }
 
   if (typeof input === "number") {
     if (!Number.isFinite(input) || input < 0) {
-      throw "INVALID_INVOICE_NUMBER";
+      throw new BadRequestError("INVALID_INVOICE_NUMBER");
     }
     return input;
   }
 
   if (typeof input !== "string") {
-    throw "INVALID_INVOICE_NUMBER";
+    throw new BadRequestError("INVALID_INVOICE_NUMBER");
   }
 
   const trimmed = input.trim().toUpperCase();
@@ -45,7 +47,7 @@ export const parseInvoiceNumber = (input: unknown): number => {
     const parsed = Number(numericPart);
 
     if (!Number.isFinite(parsed)) {
-      throw "INVALID_INVOICE_NUMBER";
+      throw new BadRequestError("INVALID_INVOICE_NUMBER");
     }
 
     return parsed;
@@ -53,7 +55,7 @@ export const parseInvoiceNumber = (input: unknown): number => {
   const parsed = Number(trimmed);
 
   if (!Number.isFinite(parsed)) {
-    throw "INVALID_INVOICE_NUMBER";
+    throw new BadRequestError("INVALID_INVOICE_NUMBER");
   }
 
   return parsed;

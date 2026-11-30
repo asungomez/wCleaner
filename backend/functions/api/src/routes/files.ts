@@ -1,6 +1,7 @@
 import { Router, type Request } from "express";
 import { editCustomer } from "../db/customers";
 import { addFile } from "../db/files";
+import { withMessages } from "../errors";
 
 // No multipart parser is installed, so req.file is always undefined (as before).
 type UploadRequest = Request & { file?: { buffer: Buffer } };
@@ -37,30 +38,22 @@ filesRouter.post("/files", async function (req, res) {
 });
 
 filesRouter.put("/customers/:customerId/files", async function (req, res) {
-  try {
-    const customerId = req.params.customerId;
-    const { fileUrls } = req.body;
+  const customerId = req.params.customerId;
+  const { fileUrls } = req.body;
 
-    if (!Array.isArray(fileUrls)) {
-      res.status(400).json({ error: "FileUrls must be an array of strings" });
-      return;
-    }
-
-    if (!fileUrls.every((url: unknown) => typeof url === "string")) {
-      res.status(400).json({ error: "FileUrls must contain only strings" });
-      return;
-    }
-
-    const updatedCustomer = await editCustomer(customerId, {
-      fileUrls,
-    });
-
-    res.json({ customer: updatedCustomer });
-  } catch (error) {
-    if (error === "NOT_EXISTING_CUSTOMER") {
-      res.status(404).json({ error: "Not existing customer" });
-    } else {
-      throw error;
-    }
+  if (!Array.isArray(fileUrls)) {
+    res.status(400).json({ error: "FileUrls must be an array of strings" });
+    return;
   }
+
+  if (!fileUrls.every((url: unknown) => typeof url === "string")) {
+    res.status(400).json({ error: "FileUrls must contain only strings" });
+    return;
+  }
+
+  const updatedCustomer = await editCustomer(customerId, {
+    fileUrls,
+  }).catch(withMessages({ NOT_EXISTING_CUSTOMER: "Not existing customer" }));
+
+  res.json({ customer: updatedCustomer });
 });

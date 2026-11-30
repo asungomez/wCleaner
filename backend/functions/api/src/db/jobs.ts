@@ -8,6 +8,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
 import dayjs from "dayjs";
+import { BadRequestError, NotFoundError } from "../errors";
 import type {
   CleaningAddress,
   Customer,
@@ -41,7 +42,7 @@ export const addCustomerJob = async (
   assignedTo: string | undefined
 ) => {
   if (!(await getCustomerById(customerId))) {
-    throw "CUSTOMER_NOT_FOUND";
+    throw new NotFoundError("CUSTOMER_NOT_FOUND");
   }
 
   const jobId = randomUUID();
@@ -82,7 +83,7 @@ export const getJob = async (
   );
 
   if (!job.Item) {
-    throw "JOB_NOT_FOUND";
+    throw new NotFoundError("JOB_NOT_FOUND");
   }
   const customer = await getCustomerById(customerId);
 
@@ -400,7 +401,7 @@ export const updateJobStatus = async (
   status: string
 ): Promise<void> => {
   if (!customerId || !jobId) {
-    throw "INVALID_JOB";
+    throw new BadRequestError("INVALID_JOB");
   }
 
   const key: Item = {
@@ -413,7 +414,7 @@ export const updateJobStatus = async (
   );
 
   if (!job.Item) {
-    throw "JOB_NOT_FOUND";
+    throw new NotFoundError("JOB_NOT_FOUND");
   }
 
   await dynamoClient.send(

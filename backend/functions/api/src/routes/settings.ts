@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getInvoiceSettings, updateInvoiceSettings } from "../db/settings";
+import { requireAdmin } from "../http";
 import { mapInvoiceSettings } from "../mappers";
 
 const DEFAULT_INVOICE_SETTINGS = {
@@ -25,13 +26,7 @@ settingsRouter.get("/settings/invoice", async function (_req, res) {
 });
 
 settingsRouter.put("/settings/invoice", async function (req, res) {
-  const groups = req.authData?.groups ?? [];
-  const isAdmin = groups.includes("Admin");
-
-  if (!isAdmin) {
-    res.status(403).json({ error: "UNAUTHORIZED" });
-    return;
-  }
+  requireAdmin(req, "UNAUTHORIZED");
 
   const settings = {
     ...DEFAULT_INVOICE_SETTINGS,

@@ -71,11 +71,11 @@ describe("GET /outcodes", () => {
     expect(res.body).toEqual({ outcodes: ["SW1A", "E1"] });
   });
 
-  it("500s with the error message when DynamoDB fails", async () => {
+  it("500s with a generic message when DynamoDB fails", async () => {
     dynamo.on(ScanCommand).rejects(new Error("boom"));
     const res = await request(app).get("/outcodes");
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: "boom" });
+    expect(res.body).toEqual({ error: "Internal server error" });
   });
 });
 
@@ -152,19 +152,42 @@ describe("caller lookup", () => {
 });
 
 describe("error handler", () => {
-  it("keeps 4xx statuses from middleware such as the JSON parser", async () => {
+  it("400s on malformed JSON", async () => {
     const res = await request(app)
       .post("/customers")
       .set("Content-Type", "application/json")
       .send("{not json");
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: expect.any(String) });
+    expect(dynamo.calls()).toHaveLength(0);
   });
 
-  it("answers 500 with String(err) for thrown strings", async () => {
+  it("answers an ApiError with its status and message", async () => {
     asUser();
     const res = await request(app).delete("/job-type/t1");
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(403);
     expect(res.body).toEqual({ error: "User unauthorized" });
+  });
+
+  it("answers an ApiError without a route message with its code", async () => {
+    const res = await request(app).delete("/customers/c1/job/j1");
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "JOB_NOT_FOUND" });
+  });
+
+  it("401s on admin routes without a caller", async () => {
+    asAnonymous();
+    const res = await request(app).put("/settings/invoice").send({});
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
+  });
+
+  it("answers anything else with a generic 500 and logs it", async () => {
+    const boom = new Error("secret details");
+    dynamo.on(ScanCommand).rejects(boom);
+    const res = await request(app).get("/outcodes");
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ error: "Internal server error" });
+    expect(console.error).toHaveBeenCalledWith(boom);
   });
 });

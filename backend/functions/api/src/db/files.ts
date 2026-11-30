@@ -1,5 +1,6 @@
 import { PutItemCommand } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
+import { BadRequestError } from "../errors";
 import { dynamoClient, tableName } from "./client";
 import { FILE_SK, filePk } from "./keys";
 
@@ -8,11 +9,11 @@ export const addFile = async (
   path: string | undefined
 ) => {
   if (!fileBuffer || !fileBuffer.length) {
-    throw "FILE_CANNOT_BE_EMPTY";
+    throw new BadRequestError("FILE_CANNOT_BE_EMPTY");
   }
 
   if (!path?.length) {
-    throw "PATH_CANNOT_BE_EMPTY";
+    throw new BadRequestError("PATH_CANNOT_BE_EMPTY");
   }
 
   const id = randomUUID();

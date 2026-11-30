@@ -71,13 +71,12 @@ describe("POST /customers/:customerId/address", () => {
     expect(res.body).toEqual({ error });
   });
 
-  it("500s on a duplicated name", async () => {
-    // Current behaviour: DUPLICATED_ADDRESS_NAME isn't handled here (PUT /customers/:id answers 409 for it).
+  it("409s on a duplicated name", async () => {
     dynamo
       .on(ScanCommand)
       .resolves({ Items: [addressItem({ name: "Office" })] });
     const res = await request(app).post("/customers/c1/address").send(body);
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(409);
     expect(res.body).toEqual({ error: "DUPLICATED_ADDRESS_NAME" });
     expect(dynamo.commandCalls(PutItemCommand)).toHaveLength(0);
   });

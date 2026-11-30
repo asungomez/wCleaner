@@ -4,6 +4,7 @@ import {
   editAddress,
   getCleaningAddresses,
   updateDueDateForAddress,
+  validateNewAddress,
 } from "../db/addresses";
 import {
   addCustomer,
@@ -14,9 +15,11 @@ import {
   getCustomerBySlug,
   getCustomers,
 } from "../db/customers";
-import { hasMessage, str } from "../http";
+import { withMessages } from "../errors";
+import { str } from "../http";
 import { mapCleaningAddress, mapCustomer } from "../mappers";
 import { generateToken, parseToken } from "../token";
+import type { NewCleaningAddress } from "../types";
 
 type AddressBody = { id?: string };
 
@@ -106,64 +109,48 @@ customersRouter.get("/customer-by-id/:id", async function (req, res) {
 });
 
 customersRouter.post("/customers", async function (req, res) {
+  const cleaningAddresses: NewCleaningAddress[] =
+    req.body.cleaningAddresses ?? [];
+  const rethrow = withMessages({
+    EMAIL_ALREADY_EXISTS: "Email Already Exists",
+    NAME_CANNOT_BE_EMPTY: "Name cannot be empty",
+    INVALID_ADDRESS: "One of the cleaning addresses is invalid",
+    INVALID_CLEANING_FREQUENCY: "Invalid cleaning frequency",
+  });
   try {
+    cleaningAddresses.forEach(validateNewAddress);
     const createdCustomer = await addCustomer(req.body);
-    const cleaningAddresses = req.body.cleaningAddresses;
-    if (cleaningAddresses?.length > 0) {
-      for (const cleaningAddress of cleaningAddresses) {
-        await addCustomerAddress(createdCustomer.id, cleaningAddress);
-      }
+    for (const cleaningAddress of cleaningAddresses) {
+      await addCustomerAddress(createdCustomer.id, cleaningAddress);
     }
     res.json({ customer: createdCustomer });
   } catch (error) {
-    if (error === "EMAIL_ALREADY_EXISTS") {
-      res.status(409).json({
-        error: "Email Already Exists",
-      });
-    } else if (error === "EMAIL_CANNOT_BE_EMPTY") {
-      res.status(400).json({
-        error: "Email cannot be empty",
-      });
-    } else if (error === "NAME_CANNOT_BE_EMPTY") {
-      res.status(400).json({
-        error: "Name cannot be empty",
-      });
-    } else if (error === "INVALID_ADDRESS") {
-      res.status(400).json({
-        error: "One of the cleaning addresses is invalid",
-      });
-    } else if (hasMessage(error, "INVALID_CLEANING_FREQUENCY")) {
-      res.status(422).json({
-        error: "Invalid cleaning frequency",
-      });
-    } else {
-      throw error;
-    }
+    rethrow(error);
   }
 });
 
 customersRouter.put("/customers/:id", async function (req, res) {
+  const id = req.params.id;
+  const { cleaningAddresses = [], ...customer } = req.body;
+  const rethrow = withMessages({
+    NOT_EXISTING_CUSTOMER: "Not existing customer",
+    DUPLICATED_ADDRESS_NAME: "Address name already exists",
+    INVALID_CLEANING_FREQUENCY: "Invalid cleaning frequency",
+  });
   try {
-    const id = req.params.id;
-    const { cleaningAddresses, ...customer } = req.body;
-
     const editedCustomer = await editCustomer(id, customer);
     const newAddresses = cleaningAddresses.filter(
       (address: AddressBody) => !address.id
     );
-    if (newAddresses?.length > 0) {
-      for (const newAddress of newAddresses) {
-        await addCustomerAddress(editedCustomer.id, newAddress);
-      }
+    for (const newAddress of newAddresses) {
+      await addCustomerAddress(editedCustomer.id, newAddress);
     }
     const addressesToBeUpdated = cleaningAddresses.filter(
       (address: AddressBody) => address.id
     );
-    if (addressesToBeUpdated?.length) {
-      for (const address of addressesToBeUpdated) {
-        await editAddress(editedCustomer.id, address);
-        await updateDueDateForAddress(editedCustomer.id, address.id);
-      }
+    for (const address of addressesToBeUpdated) {
+      await editAddress(editedCustomer.id, address);
+      await updateDueDateForAddress(editedCustomer.id, address.id);
     }
     const editedCleaningAddresses = await getCleaningAddresses(
       editedCustomer.id
@@ -176,38 +163,13 @@ customersRouter.put("/customers/:id", async function (req, res) {
       },
     });
   } catch (error) {
-    if (error === "EMAIL_ALREADY_REGISTERED") {
-      res.status(409).json({
-        error: "Email Already Exists",
-      });
-    } else if (error === "NOT_EXISTING_CUSTOMER") {
-      res.status(404).json({
-        error: "Not existing customer",
-      });
-    } else if (hasMessage(error, "DUPLICATED_ADDRESS_NAME")) {
-      res.status(409).json({
-        error: "Address name already exists",
-      });
-    } else if (hasMessage(error, "INVALID_CLEANING_FREQUENCY")) {
-      res.status(422).json({
-        error: "Invalid cleaning frequency",
-      });
-    } else {
-      throw error;
-    }
+    rethrow(error);
   }
 });
 
 customersRouter.delete("/customers/:id", async function (req, res) {
-  try {
-    const id = req.params.id;
-    await deleteCustomer(id);
-    res.json({ message: "Customer deleted" });
-  } catch (e) {
-    if (e === "There are pending jobs") {
-      res.status(400).json({ error: "This customer has pending jobs" });
-      return;
-    }
-    throw e;
-  }
+  await deleteCustomer(req.params.id).catch(
+    withMessages({ ADDRESS_HAS_PENDING_JOBS: "This customer has pending jobs" })
+  );
+  res.json({ message: "Customer deleted" });
 });

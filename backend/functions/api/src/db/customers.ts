@@ -8,6 +8,7 @@ import {
   type ScanCommandInput,
 } from "@aws-sdk/client-dynamodb";
 import { randomUUID } from "node:crypto";
+import { BadRequestError, ConflictError, NotFoundError } from "../errors";
 import type {
   CustomerChanges,
   CustomerFilters,
@@ -15,7 +16,11 @@ import type {
   Item,
   NewCustomer,
 } from "../types";
-import { deleteAddress, getCleaningAddresses } from "./addresses";
+import {
+  assertNoPendingJobs,
+  getCleaningAddresses,
+  softDeleteAddress,
+} from "./addresses";
 import { dynamoClient, PAGE_SIZE, tableName, type Paginated } from "./client";
 import {
   addressIdFromSk,
@@ -55,12 +60,12 @@ const slugExists = async (slug: string): Promise<boolean> => {
 
 export const addCustomer = async (customer: NewCustomer) => {
   if (!customer.name?.length) {
-    throw "NAME_CANNOT_BE_EMPTY";
+    throw new BadRequestError("NAME_CANNOT_BE_EMPTY");
   }
 
   const postcodeParts = customer.postcode.split(/\s/g);
   if (postcodeParts.filter((part) => !!part).length !== 2) {
-    throw "INVALID_POSTCODE";
+    throw new BadRequestError("INVALID_POSTCODE");
   }
 
   const outcode = postcodeParts[0];
@@ -68,7 +73,7 @@ export const addCustomer = async (customer: NewCustomer) => {
   if (customer.email) {
     const emailExisting = await queryCustomersByEmail(customer.email);
     if (emailExisting.length > 0) {
-      throw "EMAIL_ALREADY_EXISTS";
+      throw new ConflictError("EMAIL_ALREADY_EXISTS");
     }
   }
 
@@ -111,7 +116,7 @@ export const editCustomer = async (
 ) => {
   const existing = await getCustomerById(id);
   if (!existing) {
-    throw "NOT_EXISTING_CUSTOMER";
+    throw new NotFoundError("NOT_EXISTING_CUSTOMER");
   }
 
   const updateExprParts: string[] = [];
@@ -141,7 +146,7 @@ export const editCustomer = async (
   if (editedCustomer.postcode !== undefined) {
     const postcodeParts = editedCustomer.postcode.split(/\s/g);
     if (postcodeParts.filter((part) => !!part).length !== 2) {
-      throw "INVALID_POSTCODE";
+      throw new BadRequestError("INVALID_POSTCODE");
     }
     const outcode = postcodeParts[0];
 
@@ -190,7 +195,7 @@ export const editCustomer = async (
 
   if (editedCustomer.fileUrls !== undefined) {
     if (!Array.isArray(editedCustomer.fileUrls)) {
-      throw "FILEURLS_MUST_BE_ARRAY";
+      throw new BadRequestError("FILEURLS_MUST_BE_ARRAY");
     }
     exprAttrNames["#F"] = "fileUrls";
     exprAttrValues[":fileUrls"] = {
@@ -200,7 +205,7 @@ export const editCustomer = async (
   }
 
   if (updateExprParts.length === 0) {
-    throw "NO_VALID_FIELDS_TO_UPDATE";
+    throw new BadRequestError("NO_VALID_FIELDS_TO_UPDATE");
   }
 
   await dynamoClient.send(
@@ -462,6 +467,13 @@ export const queryCustomersByEmail = async (email: string): Promise<Item[]> => {
 };
 
 export const deleteCustomer = async (id: string): Promise<void> => {
+  const addressIds = (await getCleaningAddresses(id)).map((address) =>
+    addressIdFromSk(address.SK.S!)
+  );
+  for (const addressId of addressIds) {
+    await assertNoPendingJobs(addressId);
+  }
+
   await dynamoClient.send(
     new UpdateItemCommand({
       TableName: tableName(),
@@ -492,9 +504,7 @@ export const deleteCustomer = async (id: string): Promise<void> => {
     })
   );
 
-  const addresses = await getCleaningAddresses(id);
-  for (const address of addresses) {
-    const addressId = addressIdFromSk(address.SK.S!);
-    await deleteAddress(id, addressId);
+  for (const addressId of addressIds) {
+    await softDeleteAddress(id, addressId);
   }
 };

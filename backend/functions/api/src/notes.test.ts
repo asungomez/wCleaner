@@ -168,12 +168,12 @@ describe("PUT /customers/:customerId/note/:noteId", () => {
     expect(res.body).toEqual({ error: "Content cannot be empty" });
   });
 
-  it("500s for an unknown customer", async () => {
-    // Current behaviour: editCustomerNote maps an undefined customer and crashes instead of a 404.
+  it("404s for an unknown customer", async () => {
     const res = await request(app)
       .put("/customers/c1/note/n1")
       .send({ title: "a", content: "b" });
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "The customer does not exist" });
   });
 });
 
@@ -200,11 +200,10 @@ describe("DELETE /customers/:customerId/note/:noteId", () => {
     });
   });
 
-  it("500s for an unknown note", async () => {
-    // Current behaviour: "NOTE_NOT_FOUND" isn't handled by the route, so it's a 500 rather than a 404.
+  it("404s for an unknown note", async () => {
     seed(customerItem());
     const res = await request(app).delete("/customers/c1/note/n1");
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "NOTE_NOT_FOUND" });
   });
 });

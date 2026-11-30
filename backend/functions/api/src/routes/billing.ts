@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { calculateTotalFromJobs } from "../db/billing";
-import { str } from "../http";
+import { requireAdmin, str } from "../http";
 import { mapJobTemporalFilters } from "../mappers";
 
 export const billingRouter = Router();
@@ -32,12 +32,7 @@ billingRouter.get("/billing/summary", async function (req, res) {
     return;
   }
 
-  if (!req.authData?.groups?.includes("Admin")) {
-    res.status(403).json({
-      error: "Admin access required",
-    });
-    return;
-  }
+  requireAdmin(req, "Admin access required");
 
   const filters = { start, end };
 

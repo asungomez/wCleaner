@@ -11,7 +11,7 @@ import {
   getInvoices,
   updateInvoicePaid,
 } from "../db/invoices";
-import { str } from "../http";
+import { requireAdmin, str } from "../http";
 import { mapCleaningAddress, mapInvoice } from "../mappers";
 import { generateToken, parseToken } from "../token";
 
@@ -78,13 +78,7 @@ invoicesRouter.get(
 
     const { customerId } = req.params;
 
-    const groups = req.authData?.groups || [];
-    const isAdmin = groups.includes("Admin");
-
-    if (!isAdmin) {
-      res.status(403).json({ error: "User unauthorized" });
-      return;
-    }
+    requireAdmin(req, "User unauthorized");
 
     const paginationEnabled = req.query.paginationDisabled !== "true";
 
@@ -113,97 +107,31 @@ invoicesRouter.post(
 
     const { date, description, addressId, firstInvoiceNumber } = req.body;
 
-    try {
-      const groups = req.authData?.groups || [];
-      const isAdmin = groups.includes("Admin");
+    requireAdmin(req, "User unauthorized");
 
-      if (!isAdmin) {
-        res.status(403).json({ error: "User unauthorized" });
-        return;
-      }
-
-      if (!date) {
-        res.status(400).json({ error: "MISSING_INVOICE_DATE" });
-        return;
-      }
-
-      if (!description) {
-        res.status(400).json({ error: "MISSING_INVOICE_DESCRIPTION" });
-        return;
-      }
-
-      if (!addressId) {
-        res.status(400).json({ error: "MISSING_INVOICE_ADDRESS" });
-        return;
-      }
-
-      const invoice = await createInvoice(customerId, jobId, {
-        date,
-        description,
-        addressId,
-        firstInvoiceNumber,
-      });
-
-      res.json({ invoice });
-    } catch (err) {
-      if (err === "FIRST_INVOICE_NUMBER_REQUIRED") {
-        res.status(400).json({
-          error: "FIRST_INVOICE_NUMBER_REQUIRED",
-        });
-        return;
-      }
-
-      if (err === "INVALID_FIRST_INVOICE_NUMBER") {
-        res.status(400).json({
-          error: "INVALID_FIRST_INVOICE_NUMBER",
-        });
-        return;
-      }
-
-      if (err === "INVOICE_ALREADY_EXISTS") {
-        res.status(400).json({
-          error: "INVOICE_ALREADY_EXISTS",
-        });
-        return;
-      }
-
-      if (err === "INVOICE_NUMBER_IN_USE") {
-        res.status(400).json({
-          error: "INVOICE_NUMBER_IN_USE",
-        });
-        return;
-      }
-
-      if (err === "INVOICE_NUMBER_OUT_OF_RANGE") {
-        res.status(400).json({
-          error: "INVOICE_NUMBER_OUT_OF_RANGE",
-        });
-        return;
-      }
-
-      if (err === "INVALID_INVOICE_NUMBER") {
-        res.status(400).json({
-          error: "INVALID_INVOICE_NUMBER",
-        });
-        return;
-      }
-
-      if (err === "CUSTOMER_NOT_FOUND") {
-        res.status(404).json({
-          error: "CUSTOMER_NOT_FOUND",
-        });
-        return;
-      }
-
-      if (err === "JOB_NOT_FOUND") {
-        res.status(404).json({
-          error: "JOB_NOT_FOUND",
-        });
-        return;
-      }
-
-      throw err;
+    if (!date) {
+      res.status(400).json({ error: "MISSING_INVOICE_DATE" });
+      return;
     }
+
+    if (!description) {
+      res.status(400).json({ error: "MISSING_INVOICE_DESCRIPTION" });
+      return;
+    }
+
+    if (!addressId) {
+      res.status(400).json({ error: "MISSING_INVOICE_ADDRESS" });
+      return;
+    }
+
+    const invoice = await createInvoice(customerId, jobId, {
+      date,
+      description,
+      addressId,
+      firstInvoiceNumber,
+    });
+
+    res.json({ invoice });
   }
 );
 
@@ -213,30 +141,15 @@ invoicesRouter.put(
     const { customerId, jobId } = req.params;
     const { date, description, addressId } = req.body;
 
-    try {
-      const groups = req.authData?.groups || [];
-      const isAdmin = groups.includes("Admin");
+    requireAdmin(req, "User unauthorized");
 
-      if (!isAdmin) {
-        res.status(403).json({ error: "User unauthorized" });
-        return;
-      }
+    const invoice = await editInvoiceContent(customerId, jobId, {
+      date,
+      description,
+      addressId,
+    });
 
-      const invoice = await editInvoiceContent(customerId, jobId, {
-        date,
-        description,
-        addressId,
-      });
-
-      res.json({ invoice });
-    } catch (err) {
-      if (err === "INVOICE_NOT_FOUND") {
-        res.status(404).json({ error: "INVOICE_NOT_FOUND" });
-        return;
-      }
-
-      throw err;
-    }
+    res.json({ invoice });
   }
 );
 
@@ -245,25 +158,10 @@ invoicesRouter.delete(
   async (req, res) => {
     const { customerId, jobId } = req.params;
 
-    try {
-      const groups = req.authData?.groups || [];
-      const isAdmin = groups.includes("Admin");
+    requireAdmin(req, "User unauthorized");
 
-      if (!isAdmin) {
-        res.status(403).json({ error: "User unauthorized" });
-        return;
-      }
-
-      await deleteInvoice(customerId, jobId);
-      res.json({ message: "INVOICE_DELETED" });
-    } catch (err) {
-      if (err === "INVOICE_NOT_FOUND") {
-        res.status(404).json({ error: "INVOICE_NOT_FOUND" });
-        return;
-      }
-
-      throw err;
-    }
+    await deleteInvoice(customerId, jobId);
+    res.json({ message: "INVOICE_DELETED" });
   }
 );
 
@@ -298,30 +196,15 @@ invoicesRouter.put(
     const { jobId, customerId } = req.params;
     const { paid } = req.body;
 
-    try {
-      const groups = req.authData?.groups || [];
-      const isAdmin = groups.includes("Admin");
+    requireAdmin(req, "User unauthorized");
 
-      if (!isAdmin) {
-        res.status(403).json({ error: "User unauthorized" });
-        return;
-      }
-
-      if (typeof paid !== "boolean") {
-        res.status(400).json({ error: "INVALID_PAID_VALUE" });
-        return;
-      }
-
-      const invoice = await updateInvoicePaid(customerId, jobId, paid);
-
-      res.json({ invoice });
-    } catch (err) {
-      if (err === "INVOICE_NOT_FOUND") {
-        res.status(404).json({ error: "INVOICE_NOT_FOUND" });
-        return;
-      }
-
-      throw err;
+    if (typeof paid !== "boolean") {
+      res.status(400).json({ error: "INVALID_PAID_VALUE" });
+      return;
     }
+
+    const invoice = await updateInvoicePaid(customerId, jobId, paid);
+
+    res.json({ invoice });
   }
 );

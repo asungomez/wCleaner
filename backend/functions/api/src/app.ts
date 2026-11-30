@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler } from "express";
 import { attachCaller, type ClaimsSource } from "../../shared/caller";
 import { getAuthData } from "./authentication";
+import { ApiError } from "./errors";
 import { addressesRouter } from "./routes/addresses";
 import { billingRouter } from "./routes/billing";
 import { customersRouter } from "./routes/customers";
@@ -23,14 +24,15 @@ const checkEnvVars = () => {
   }
 };
 
-const errorStatus = (err: unknown) =>
-  typeof err === "object" &&
-  err !== null &&
+// Errors from middleware such as the JSON parser carry a 4xx status.
+const clientErrorStatus = (err: unknown) =>
+  err instanceof Error &&
   "status" in err &&
   typeof err.status === "number" &&
+  err.status >= 400 &&
   err.status < 500
     ? err.status
-    : 500;
+    : undefined;
 
 export const createApp = (claims: ClaimsSource) => {
   checkEnvVars();
@@ -66,10 +68,17 @@ export const createApp = (claims: ClaimsSource) => {
     res,
     _next
   ) => {
+    if (err instanceof ApiError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    const status = clientErrorStatus(err);
+    if (status && err instanceof Error) {
+      res.status(status).json({ error: err.message });
+      return;
+    }
     console.error(err);
-    res
-      .status(errorStatus(err))
-      .json({ error: err instanceof Error ? err.message : String(err) });
+    res.status(500).json({ error: "Internal server error" });
   };
   app.use(errorHandler);
 
