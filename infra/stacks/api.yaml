@@ -215,6 +215,14 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref ApiAuthorizer
       Target: !Sub integrations/${ApiIntegration}
+  # Preflights carry no token, so they need a route without the authorizer.
+  ApiPreflightRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: OPTIONS /{proxy+}
+      AuthorizationType: NONE
+      Target: !Sub integrations/${ApiIntegration}
   ApiAccessLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -289,6 +297,14 @@ Resources:
       RouteKey: ANY /{proxy+}
       AuthorizationType: JWT
       AuthorizerId: !Ref AdminQueriesAuthorizer
+      Target: !Sub integrations/${AdminQueriesIntegration}
+  # Preflights carry no token, so they need a route without the authorizer.
+  AdminQueriesPreflightRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AdminQueriesApi
+      RouteKey: OPTIONS /{proxy+}
+      AuthorizationType: NONE
       Target: !Sub integrations/${AdminQueriesIntegration}
   AdminQueriesAccessLogGroup:
     Type: AWS::Logs::LogGroup
