@@ -33,13 +33,13 @@ VITE_SWITCH_TO_NEW_INFRA=true
 VITE_COGNITO_USER_POOL_ID=<UserPoolId output of wcleaner-<env>>
 VITE_COGNITO_CLIENT_ID=<UserPoolClientId output of wcleaner-<env>>
 VITE_HOST=http://localhost:3000
-VITE_API_URL=https://api.invalid/
-VITE_ADMIN_QUERIES_URL=https://admin-queries.invalid/
+VITE_API_URL=<ApiUrl output of wcleaner-<env>>
+VITE_ADMIN_QUERIES_URL=<AdminQueriesUrl output of wcleaner-<env>>
 ```
 
-The two outputs are in the AWS console: **CloudFormation** → `wcleaner-<env>` → **Outputs**. Then `yarn start`.
+The outputs are in the AWS console: **CloudFormation** → `wcleaner-<env>` → **Outputs**. Then `yarn start`.
 
-If one of the pool variables is missing the app stops at startup and says which. Sign-in, sign-out, forgot password and the profile work. The data API, AdminQueries and file storage aren't deployed yet, so the screens that use them show errors: the two `.invalid` URLs are on purpose. `VITE_HOST=http://localhost:3000` is an allowed link origin for `dev` only (`AllowedRedirectOrigins` in `infra/params/dev.json`): the emails still link to the deployed front-end unless the request comes from localhost.
+If one of these variables is missing the app stops at startup and says which. Everything works except file storage, which isn't migrated yet. The APIs accept `http://localhost:3000` as a CORS origin in `dev` only. `VITE_HOST=http://localhost:3000` is an allowed link origin for `dev` only (`AllowedRedirectOrigins` in `infra/params/dev.json`): the emails still link to the deployed front-end unless the request comes from localhost.
 
 ## Bootstrap an AWS account
 
@@ -155,12 +155,12 @@ This deploys the infra only. To publish the front-end too, see [Deploy the front
 
 The front-end is a static build served from a private S3 bucket through CloudFront. `infra/scripts/deploy-frontend.sh <env>` is the only way to publish it:
 
-1. Reads `UserPoolId`, `UserPoolClientId`, `AppUrl`, `WebBucketName` and `DistributionId` from the `wcleaner-<env>` outputs (and stops with "Deploy the infra first" if one is missing).
+1. Reads `UserPoolId`, `UserPoolClientId`, `AppUrl`, `ApiUrl`, `AdminQueriesUrl`, `WebBucketName` and `DistributionId` from the `wcleaner-<env>` outputs (and stops with "Deploy the infra first" if one is missing).
 2. Builds the app with `VITE_SWITCH_TO_NEW_INFRA=true` and those values (see [Against our own Cognito pool](#against-our-own-cognito-pool-no-amplify)), so the build talks to this environment's pool.
 3. Uploads `build/` to the web bucket: the hashed files in `assets/` first, cached for a year; everything else (`index.html`, ...) with `no-cache`, deleting what's gone. Old `assets/` files are left on purpose, so a tab still open on the previous build keeps working.
 4. Invalidates the CloudFront cache (`/*`) and prints the URL. The invalidation takes a few minutes; the new version can take that long to show up.
 
-**`AppUrl`** is the front-end's URL: `https://<something>.cloudfront.net`, an output of `wcleaner-<env>` (`aws cloudformation describe-stacks --stack-name wcleaner-<env> --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text`). It is **not** a parameter: the stack creates the CloudFront distribution and passes its URL to the auth stack, so the links in the invitation and password reset emails point at the front-end that uses that pool. There's no custom domain yet (`w-cleaner.com` still points at Amplify). Until the API and AdminQueries are deployed, the screens that use them show errors.
+**`AppUrl`** is the front-end's URL: `https://<something>.cloudfront.net`, an output of `wcleaner-<env>` (`aws cloudformation describe-stacks --stack-name wcleaner-<env> --query "Stacks[0].Outputs[?OutputKey=='AppUrl'].OutputValue" --output text`). It is **not** a parameter: the stack creates the CloudFront distribution and passes its URL to the auth stack, so the links in the invitation and password reset emails point at the front-end that uses that pool. There's no custom domain yet (`w-cleaner.com` still points at Amplify).
 
 **Locally** (same requirements as [deploying locally](#locally), and permissions to upload to the web bucket and invalidate the distribution, which the deployer role has):
 
