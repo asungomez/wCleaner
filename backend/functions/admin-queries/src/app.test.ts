@@ -222,14 +222,12 @@ describe("GET /listGroupsForUser", () => {
 
 describe("PUT /user/:userId", () => {
   it("updates the attributes and sets the password", async () => {
-    const res = await request(app)
-      .put("/user/u1")
-      .send({
-        email: "x@y.com",
-        name: "Ann",
-        color: "#000",
-        password: "New1!pass",
-      });
+    const res = await request(app).put("/user/u1").send({
+      email: "x@y.com",
+      name: "Ann",
+      color: "#000",
+      password: "New1!pass",
+    });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ message: "User updated" });
     expect(
