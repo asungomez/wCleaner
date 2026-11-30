@@ -297,7 +297,7 @@ describe("GET /jobs/overdue", () => {
     dynamo.on(QueryCommand).rejects(new Error("boom"));
     const res = await request(app).get("/jobs/overdue");
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: "Error getting overdue jobs" });
+    expect(res.body).toEqual({ error: "Internal server error" });
   });
 });
 

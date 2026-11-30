@@ -76,44 +76,36 @@ addressesRouter.get(
 );
 
 addressesRouter.get("/addresses/due", async function (req, res) {
-  try {
-    const days = Number(req.query.days) || 7;
+  const days = Number(req.query.days) || 7;
 
-    const end = dayjs().endOf("day").add(days, "day").valueOf();
+  const end = dayjs().endOf("day").add(days, "day").valueOf();
 
-    const items = await getDueCleaningAddresses(undefined, end);
+  const items = await getDueCleaningAddresses(undefined, end);
 
-    const addresses = items.map(mapCleaningAddress);
+  const addresses = items.map(mapCleaningAddress);
 
-    const customerIds = addresses.map((address) => address.customerId);
+  const customerIds = addresses.map((address) => address.customerId);
 
-    const customers = await getCustomersByIds(customerIds);
+  const customers = await getCustomersByIds(customerIds);
 
-    const customersById = new Map(
-      customers.map((customer) => [
-        customer.PK.S!.replace("customer_", ""),
-        customer,
-      ])
-    );
+  const customersById = new Map(
+    customers.map((customer) => [
+      customer.PK.S!.replace("customer_", ""),
+      customer,
+    ])
+  );
 
-    const enrichedAddresses = addresses.map((address) => {
-      const customer = customersById.get(address.customerId);
+  const enrichedAddresses = addresses.map((address) => {
+    const customer = customersById.get(address.customerId);
 
-      return {
-        ...address,
-        customerName: customer?.name?.S,
-        customerSlug: customer?.slug?.S,
-      };
-    });
+    return {
+      ...address,
+      customerName: customer?.name?.S,
+      customerSlug: customer?.slug?.S,
+    };
+  });
 
-    res.json({
-      addresses: enrichedAddresses,
-    });
-  } catch (error) {
-    console.error("Error getting due cleaning addresses", error);
-
-    res.status(500).json({
-      message: "Error getting due cleaning addresses",
-    });
-  }
+  res.json({
+    addresses: enrichedAddresses,
+  });
 });

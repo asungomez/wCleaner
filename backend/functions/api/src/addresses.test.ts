@@ -334,7 +334,7 @@ describe("GET /addresses/due", () => {
     const res = await request(app).get("/addresses/due");
     expect(res.status).toBe(500);
     expect(res.body).toEqual({
-      message: "Error getting due cleaning addresses",
+      error: "Internal server error",
     });
   });
 });

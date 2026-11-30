@@ -80,29 +80,21 @@ jobsRouter.get("/jobs", async function (req, res) {
 
 jobsRouter.get("/jobs/overdue", async function (req, res) {
   const { userSub, isAdmin } = requireCaller(req);
-  try {
-    const jobsFromDB = await getOverdueJobs(isAdmin ? undefined : userSub);
+  const jobsFromDB = await getOverdueJobs(isAdmin ? undefined : userSub);
 
-    const jobs = jobsFromDB.map(mapJob);
+  const jobs = jobsFromDB.map(mapJob);
 
-    const customers = await getJobCustomers(jobs);
+  const customers = await getJobCustomers(jobs);
 
-    const enrichedJobs = jobs.map((job) => ({
-      ...job,
-      customer: customers[String(job.customerId)],
-    }));
+  const enrichedJobs = jobs.map((job) => ({
+    ...job,
+    customer: customers[String(job.customerId)],
+  }));
 
-    res.json({
-      jobs: enrichedJobs,
-      total: enrichedJobs.length,
-    });
-  } catch (error) {
-    console.error("Error getting overdue jobs", error);
-
-    res.status(500).json({
-      error: "Error getting overdue jobs",
-    });
-  }
+  res.json({
+    jobs: enrichedJobs,
+    total: enrichedJobs.length,
+  });
 });
 
 jobsRouter.get("/customers/:customerId/jobs/:jobId", async function (req, res) {
