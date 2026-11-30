@@ -472,7 +472,7 @@ describe("PUT /customers/:id", () => {
   const isNameLookup = (filter = "") => filter.includes("#N = :n");
   const isAddresses = (input: QueryCommandInput) =>
     !input.IndexName &&
-    input.ExpressionAttributeValues?.[":sk"]?.S.startsWith("address");
+    input.ExpressionAttributeValues?.[":sk"]?.S?.startsWith("address");
 
   it("updates the profile, adds new addresses and edits existing ones", async () => {
     seed(
